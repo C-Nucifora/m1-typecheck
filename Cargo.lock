@@ -190,7 +190,7 @@ dependencies = [
 
 [[package]]
 name = "m1-typecheck"
-version = "0.52.0"
+version = "0.52.1"
 dependencies = [
  "clap",
  "m1-core",
