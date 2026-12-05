@@ -84,3 +84,47 @@ fn expand_templated_target_with_non_literal_bound_is_suppressed() {
         "non-literal-bound expand target must not be flagged: {c:?}"
     );
 }
+
+#[test]
+fn locals_exist_only_in_their_expansion() {
+    let src = "expand (I = 1 to 1) {\n\
+                  expand (J = 2 to 2) { local f$(I)$(J) = 1; Out = f12; }\n\
+                  local a = 1; Out = a;\n\
+               }\n\
+               expand (I = 1 to 2) { local f$(I) = 1; Out = f1; }\n\
+               Out = a + f12;\n";
+    let result = check_script(&proj(), Path::new("Drv Update.m1scr"), src);
+    assert!(result.syntax_errors.is_empty());
+    let unresolved: Vec<_> = result
+        .diagnostics
+        .iter()
+        .filter(|d| d.code == TypeCode::T001)
+        .map(|d| (d.inner.range.start.line, d.inner.severity))
+        .collect();
+    assert_eq!(
+        unresolved,
+        [
+            (4, m1_core::Severity::Error),
+            (5, m1_core::Severity::Error),
+            (5, m1_core::Severity::Error)
+        ]
+    );
+}
+
+#[test]
+fn comparison_warning_requires_two_constant_operands() {
+    let src = "expand (N = 1 to 2) { Out = $(N) <= 2; }\n\
+               Out = (not false) == (!true);\n\
+               Out = (~2) == -3;\n\
+               Out = $(Undefined) <= 2;\n\
+               Out = Channel <= 2;\n";
+    let result = m1_typecheck::rules::check_script_no_project(src);
+    assert!(result.syntax_errors.is_empty());
+    let warnings: Vec<_> = result
+        .diagnostics
+        .iter()
+        .filter(|d| d.code == TypeCode::T118)
+        .map(|d| d.inner.range.start.line)
+        .collect();
+    assert_eq!(warnings, [0, 1, 2]);
+}
