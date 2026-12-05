@@ -298,10 +298,9 @@ pub fn audit_name_collisions(project: &Project) -> Vec<TypeDiagnostic> {
 }
 
 /// Project-level mandatory-Type-tag audit (T092 / M1 Build warning 1142).
-/// Ordinary untagged channels and parameters are legal. The known local cases
-/// are project-owned tables and IO resources that create an assigned parameter.
-/// Package-owned tables are exempt because their effective module tags are not
-/// serialised in `Project.m1prj`.
+/// Plain channels, parameters, tables and assigned IO resources inherit Type
+/// tags from their parent groups. Package-owned members and generated values
+/// have separate metadata and are excluded from the plain-component check.
 pub fn audit_tags(project: &Project) -> Vec<TypeDiagnostic> {
     const TYPE_TAGS: [&str; 6] = ["Normal", "Diagnostic", "Advanced", "Pin", "Tune", "Setup"];
     let table = project.symbols();
