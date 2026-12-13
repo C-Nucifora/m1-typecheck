@@ -29,6 +29,8 @@ pub mod t086_unit_mismatch;
 pub mod t091_local_case;
 pub mod t105_local_use_before_def;
 pub mod t106_group_not_value_provider;
+pub mod t116_user_return_calls;
+mod t118_constant_comparison;
 
 pub trait Rule: Send + Sync {
     fn check_node(&self, node: &Node, scope: &Scope, out: &mut Vec<TypeDiagnostic>);
@@ -101,6 +103,7 @@ impl Default for Registry {
                 Box::new(t030_assign_mismatch::Rule),
                 Box::new(t042_dbc_signal_range::Rule),
                 Box::new(t060_stateful_conditional::Rule),
+                Box::new(t116_user_return_calls::Rule),
                 Box::new(t061_integrated_only::Rule),
                 Box::new(t062_deprecated_overload::Rule),
                 Box::new(t063_calibration_only::Rule),
@@ -110,6 +113,7 @@ impl Default for Registry {
                 Box::new(t085_user_arg_mismatch::Rule),
                 Box::new(t086_unit_mismatch::Rule),
                 Box::new(t084_expand_bounds::Rule),
+                Box::new(t118_constant_comparison::Rule),
                 Box::new(t106_group_not_value_provider::Rule),
             ],
         }
@@ -130,83 +134,86 @@ pub(crate) fn collect_locals(
     project: Option<&Project>,
     group: Option<&str>,
 ) -> std::collections::HashMap<String, crate::types::ValueType> {
+    let mut locals = std::collections::HashMap::new();
+    collect_local_declarations(root, &mut locals, project, group, true);
+    locals
+}
+
+fn collect_local_declarations(
+    n: Node,
+    locals: &mut std::collections::HashMap<String, crate::types::ValueType>,
+    project: Option<&Project>,
+    group: Option<&str>,
+    include_nested_expands: bool,
+) {
     use crate::types::ValueType;
     use m1_core::Field;
-    let mut locals: std::collections::HashMap<String, ValueType> = std::collections::HashMap::new();
-    fn walk(
-        n: Node,
-        locals: &mut std::collections::HashMap<String, ValueType>,
-        project: Option<&Project>,
-        group: Option<&str>,
-    ) {
-        // `expand (VAR = start to end) { … }` introduces a compile-time loop
-        // variable `VAR` (an integer counter), referenced in the body as
-        // `$(VAR)`. It is function-local, not a project symbol, so register it as
-        // a local to keep it out of unresolved-reference checks (#109).
-        if n.kind() == m1_core::Kind::ExpandStatement
-            && let Some(var) = n.child_by_field(Field::Variable)
-        {
-            locals.insert(var.text().to_string(), ValueType::Integer);
-        }
-        if n.kind() == m1_core::Kind::LocalDeclaration
-            && let Some(name_node) = n.child_by_field(Field::Name)
-        {
-            let name = name_node.text().to_string();
-            // An explicit `local <Type> x = …;` annotation (manual p.34) is
-            // authoritative: the declared type wins over initialiser inference
-            // (#142 — `local <Float> x = 1;` is Float, not Integer). Unknown
-            // annotation names fall back to inference.
-            if let Some(declared) = n
-                .child_by_field(Field::TypeAnnotation)
-                .and_then(|a| a.child_by_field(Field::Type))
-                .and_then(|t| crate::types::declared_local_type(t.text()))
-            {
-                locals.insert(name, declared);
-                for c in n.children() {
-                    walk(c, locals, project, group);
-                }
-                return;
+    // `expand (VAR = start to end) { … }` introduces a compile-time loop
+    // variable `VAR` (an integer counter), referenced in the body as
+    // `$(VAR)`. It is function-local, not a project symbol, so register it as
+    // a local to keep it out of unresolved-reference checks (#109).
+    if n.kind() == m1_core::Kind::ExpandStatement
+        && let Some(var) = n.child_by_field(Field::Variable)
+    {
+        locals.insert(var.text().to_string(), ValueType::Integer);
+    }
+    if n.kind() == m1_core::Kind::LocalDeclaration
+        && let Some(name_node) = n.child_by_field(Field::Name)
+    {
+        let name = name_node.text().to_string();
+        // An explicit `local <Type> x = …;` annotation (manual p.34) is
+        // authoritative: the declared type wins over initialiser inference
+        // (#142 — `local <Float> x = 1;` is Float, not Integer). Unknown
+        // annotation names fall back to inference.
+        let declared = n
+            .child_by_field(Field::TypeAnnotation)
+            .and_then(|a| a.child_by_field(Field::Type))
+            .and_then(|t| crate::types::declared_local_type(t.text()));
+        // The `value` field is the initializer expression (the grammar names
+        // it; a bare `local x;` has none). Using the field avoids the old
+        // kind-exclusion heuristic, which dropped Identifier initialisers
+        // (`local b = a;`) and so left every derived local Unknown.
+        let t = declared.unwrap_or_else(|| match n.child_by_field(Field::Value) {
+            // A *call* initializer is typed with the project in scope so a
+            // user-function call resolves to its inferred return type (#110);
+            // built-in calls already resolve project-lessly (intrinsics) so
+            // this only adds user-function returns — it does NOT type
+            // channel-read locals (`local x = Some Channel;` stays Unknown,
+            // which is the separate concern of project-aware local typing).
+            // Everything else stays project-less, typed only against the
+            // locals declared so far (declaration-order threading), so a
+            // backward reference resolves while `local x = x;` stays Unknown.
+            Some(init) => {
+                let (g, p) = if init.kind() == m1_core::Kind::CallExpression {
+                    (group, project)
+                } else {
+                    (None, None)
+                };
+                crate::typer::type_of(
+                    init,
+                    &Scope {
+                        locals: locals.clone(),
+                        group: g.map(str::to_string),
+                        project: p,
+                        fn_symbol: None,
+                    },
+                )
             }
-            // The `value` field is the initializer expression (the grammar names
-            // it; a bare `local x;` has none). Using the field avoids the old
-            // kind-exclusion heuristic, which dropped Identifier initialisers
-            // (`local b = a;`) and so left every derived local Unknown.
-            let t = match n.child_by_field(Field::Value) {
-                // A *call* initializer is typed with the project in scope so a
-                // user-function call resolves to its inferred return type (#110);
-                // built-in calls already resolve project-lessly (intrinsics) so
-                // this only adds user-function returns — it does NOT type
-                // channel-read locals (`local x = Some Channel;` stays Unknown,
-                // which is the separate concern of project-aware local typing).
-                // Everything else stays project-less, typed only against the
-                // locals declared so far (declaration-order threading), so a
-                // backward reference resolves while `local x = x;` stays Unknown.
-                Some(init) => {
-                    let (g, p) = if init.kind() == m1_core::Kind::CallExpression {
-                        (group, project)
-                    } else {
-                        (None, None)
-                    };
-                    crate::typer::type_of(
-                        init,
-                        &Scope {
-                            locals: locals.clone(),
-                            group: g.map(str::to_string),
-                            project: p,
-                            fn_symbol: None,
-                        },
-                    )
-                }
-                None => ValueType::Unknown,
-            };
-            locals.insert(name, t);
+            None => ValueType::Unknown,
+        });
+        if !include_nested_expands
+            && name.contains("$(")
+            && let Some(concrete) = crate::expand::fixed_local_name(name_node)
+        {
+            locals.insert(concrete, t);
         }
-        for c in n.children() {
-            walk(c, locals, project, group);
+        locals.insert(name, t);
+    }
+    for c in n.children() {
+        if include_nested_expands || c.kind() != m1_core::Kind::ExpandStatement {
+            collect_local_declarations(c, locals, project, group, include_nested_expands);
         }
     }
-    walk(root, &mut locals, project, group);
-    locals
 }
 
 /// Check one script. `script_path` (file name) anchors group-relative resolution.
@@ -335,7 +342,30 @@ pub fn run_with(
         fn_symbol,
     };
     let mut diagnostics = Vec::new();
-    walk(cst.root(), registry, &scope, &mut diagnostics);
+    // Whole-script passes below use the inventory of all declared locals.
+    // Per-node rules resolve a declaration in its own expand body only.
+    if cst
+        .root()
+        .descendants()
+        .any(|n| n.kind() == m1_core::Kind::ExpandStatement)
+    {
+        let mut outer = Scope {
+            locals: Default::default(),
+            group: scope.group.clone(),
+            project,
+            fn_symbol: scope.fn_symbol.clone(),
+        };
+        collect_local_declarations(
+            cst.root(),
+            &mut outer.locals,
+            project,
+            outer.group.as_deref(),
+            false,
+        );
+        walk(cst.root(), registry, &outer, &mut diagnostics);
+    } else {
+        walk(cst.root(), registry, &scope, &mut diagnostics);
+    }
     crate::flow::single_assignment(cst.root(), &scope, &mut diagnostics);
     t091_local_case::check(cst.root(), &scope, &mut diagnostics);
     // M1 local use-before-definition (manual p.34, T105): a local read that
@@ -431,6 +461,25 @@ fn byte_line(source: &str, byte: usize) -> u32 {
 }
 
 fn walk(node: Node, registry: &Registry, scope: &Scope, out: &mut Vec<TypeDiagnostic>) {
+    let mut inner;
+    let scope = if node.kind() == m1_core::Kind::ExpandStatement {
+        inner = Scope {
+            locals: scope.locals.clone(),
+            group: scope.group.clone(),
+            project: scope.project,
+            fn_symbol: scope.fn_symbol.clone(),
+        };
+        collect_local_declarations(
+            node,
+            &mut inner.locals,
+            inner.project,
+            inner.group.as_deref(),
+            false,
+        );
+        &inner
+    } else {
+        scope
+    };
     for rule in registry.rules() {
         rule.check_node(&node, scope, out);
     }

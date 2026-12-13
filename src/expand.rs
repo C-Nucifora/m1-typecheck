@@ -84,3 +84,25 @@ pub(crate) fn enclosing_expand_bindings(node: &Node) -> ExpandBindings {
     }
     bindings
 }
+
+/// A templated local has a fixed spelling inside a loop only if every counter
+/// in its name takes a single value. A multi-iteration binding cannot make the
+/// declaration available under one specific spelling in every iteration.
+pub(crate) fn fixed_local_name(name: Node) -> Option<String> {
+    let mut result = name.text().to_string();
+    for node in std::iter::successors(name.parent(), |p| p.parent()) {
+        if node.kind() != Kind::ExpandStatement {
+            continue;
+        }
+        let var = node.child_by_field(Field::Variable)?;
+        let needle = format!("$({})", var.text());
+        if result.contains(&needle) {
+            let (_, lo, hi) = expand_binding(&node)?;
+            if lo != hi {
+                return None;
+            }
+            result = result.replace(&needle, &lo.to_string());
+        }
+    }
+    (!result.contains("$(")).then_some(result)
+}
