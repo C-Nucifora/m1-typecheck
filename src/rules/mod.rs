@@ -31,7 +31,8 @@ pub mod t105_local_use_before_def;
 pub mod t106_group_not_value_provider;
 pub mod t116_user_return_calls;
 mod t118_constant_comparison;
-mod t119_decimal_integer_range;
+mod t119_literal_range;
+mod t120_shift_count;
 
 pub trait Rule: Send + Sync {
     fn check_node(&self, node: &Node, scope: &Scope, out: &mut Vec<TypeDiagnostic>);
@@ -115,7 +116,8 @@ impl Default for Registry {
                 Box::new(t086_unit_mismatch::Rule),
                 Box::new(t084_expand_bounds::Rule),
                 Box::new(t118_constant_comparison::Rule),
-                Box::new(t119_decimal_integer_range::Rule),
+                Box::new(t119_literal_range::Rule),
+                Box::new(t120_shift_count::Rule),
                 Box::new(t106_group_not_value_provider::Rule),
             ],
         }

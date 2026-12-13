@@ -157,3 +157,51 @@ fn t030_signed_unsigned_mismatch_stays_a_warning() {
         assert_eq!(d.inner.severity, m1_core::Severity::Warning);
     }
 }
+
+#[test]
+fn native_literal_limits_include_compiler_overflow_and_underflow() {
+    for n in [
+        "2147483648",
+        "-2147483648",
+        "4294967296u",
+        "0x100000000",
+        "3.4028236e38",
+        "1.0e-46",
+    ] {
+        assert!(
+            codes(&format!("local n = {n};")).contains(&TypeCode::T119),
+            "{n}"
+        );
+    }
+    for n in [
+        "2147483647",
+        "4294967295U",
+        "0xFFFFFFFF",
+        "0x00000000ff",
+        "3.4028235e38",
+        "1.0e-45",
+        "0.0e-500",
+    ] {
+        assert!(
+            !codes(&format!("local n = {n};")).contains(&TypeCode::T119),
+            "{n}"
+        );
+    }
+}
+
+#[test]
+fn native_shift_counts_must_fit_the_word() {
+    for src in [
+        "local x = 1 << 32;",
+        "local x = 1 >> (-1);",
+        "local x = 1; x <<= 0x20;",
+    ] {
+        assert!(codes(src).contains(&TypeCode::T120), "{src}");
+    }
+    for rhs in ["0", "31", "31u", "unknown", "(33 - 3)"] {
+        assert!(
+            !codes(&format!("local x = 1 << {rhs};")).contains(&TypeCode::T120),
+            "{rhs}"
+        );
+    }
+}

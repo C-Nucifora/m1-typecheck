@@ -24,9 +24,6 @@ impl super::Rule for Rule {
                     | Kind::GtEq
             )
         });
-        if !is_cmp {
-            return;
-        }
         let ops: Vec<_> = node
             .named_children()
             .into_iter()
@@ -36,6 +33,18 @@ impl super::Rule for Rule {
             return;
         };
         let (lt, rt) = (type_of(*l, scope), type_of(*r, scope));
+        if !(lt.is_enum() || rt.is_enum()) || !lt.is_known() || !rt.is_known() {
+            return;
+        }
+        if !is_cmp || lt == ValueType::Boolean || rt == ValueType::Boolean {
+            out.push(make(
+                TypeCode::T021,
+                node,
+                Severity::Error,
+                "enum operands only support equality and inequality with the same enum type (M1 Build Error 1329)".into(),
+            ));
+            return;
+        }
         let enum_vs_num = (lt.is_enum() && is_numeric(rt)) || (rt.is_enum() && is_numeric(lt));
         if enum_vs_num {
             // M1 Build rejects the comparison outright (Error 1329

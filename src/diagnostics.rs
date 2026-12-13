@@ -65,7 +65,8 @@ pub enum TypeCode {
     T116, // discarded-user-return (M1 Build Error 1349)
     T117, // user-call-in-condition-or-argument (M1 Build Error 1372)
     T118, // constant-comparison (M1 Build Warning 1342)
-    T119, // decimal-integer-range (M1 Build Error 1377)
+    T119, // literal-range (M1 Build Errors 1377 and 1525)
+    T120, // shift-count (M1 Build Error 1525)
 }
 
 impl TypeCode {
@@ -134,6 +135,7 @@ impl TypeCode {
             TypeCode::T117 => "T117",
             TypeCode::T118 => "T118",
             TypeCode::T119 => "T119",
+            TypeCode::T120 => "T120",
         }
     }
 
@@ -205,7 +207,8 @@ impl TypeCode {
             TypeCode::T116 => "discarded-user-return",
             TypeCode::T117 => "user-call-in-condition-or-argument",
             TypeCode::T118 => "constant-comparison",
-            TypeCode::T119 => "decimal-integer-range",
+            TypeCode::T119 => "literal-range",
+            TypeCode::T120 => "shift-count",
         }
     }
 
@@ -220,7 +223,7 @@ impl TypeCode {
             T050, T060, T061, T062, T063, T064, T065, T070, T071, T080, T081, T082, T083, T084,
             T085, T086, T087, T088, T089, T090, T091, T092, T093, T094, T095, T096, T097, T098,
             T099, T100, T101, T102, T103, T104, T105, T106, T107, T108, T109, T110, T111, T112,
-            T113, T114, T115, T116, T117, T118, T119,
+            T113, T114, T115, T116, T117, T118, T119, T120,
         ]
     }
 }
@@ -373,6 +376,6 @@ mod tests {
             );
         }
         // Catalogue size tracks the enum (bump both together).
-        assert_eq!(codes.len(), 63);
+        assert_eq!(codes.len(), 64);
     }
 }

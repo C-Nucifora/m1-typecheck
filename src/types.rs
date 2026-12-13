@@ -31,20 +31,25 @@ impl ValueType {
     }
 }
 
+/// M1 Build resolves these number-shaped tokens as names (Error 1338).
+pub(crate) fn number_is_reference(text: &str) -> bool {
+    text.contains("$(")
+        || text.starts_with("0X")
+        || (text.starts_with("0x") && text.ends_with(['u', 'U']))
+}
+
 /// Type of a numeric literal from its source text.
 pub fn type_of_number_literal(text: &str) -> ValueType {
     let t = text.trim();
+    if number_is_reference(t) {
+        return ValueType::Unknown;
+    }
     let lower = t.to_ascii_lowercase();
     if lower.starts_with("0x") {
-        return ValueType::Unsigned; // hex (optionally with trailing u)
+        return ValueType::Unsigned;
     }
     if lower.ends_with('u') {
         return ValueType::Unsigned;
-    }
-    // M1 Build resolves 1$(SEG) as a name after expansion (error 1338).
-    // In particular, the E in SEG is not a floating-point exponent.
-    if t.contains("$(") {
-        return ValueType::Unknown;
     }
     if t.contains('.') || lower.contains('e') {
         return ValueType::Float;
@@ -116,7 +121,7 @@ mod tests {
         assert_eq!(type_of_number_literal("42"), ValueType::Integer);
         assert_eq!(type_of_number_literal("0u"), ValueType::Unsigned);
         assert_eq!(type_of_number_literal("0xFF"), ValueType::Unsigned);
-        assert_eq!(type_of_number_literal("0x1Fu"), ValueType::Unsigned);
+        assert_eq!(type_of_number_literal("0x1Fu"), ValueType::Unknown);
         assert_eq!(type_of_number_literal("1.0"), ValueType::Float);
         assert_eq!(type_of_number_literal("1e3"), ValueType::Float);
         assert_eq!(type_of_number_literal("2.5e-3"), ValueType::Float);
