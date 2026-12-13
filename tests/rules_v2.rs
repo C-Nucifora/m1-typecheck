@@ -33,6 +33,61 @@ fn t020_no_flag_for_real_member() {
 }
 
 #[test]
+fn native_enum_binary_operations_require_matching_equality_operands() {
+    let p = proj();
+    for op in [
+        "+ 1",
+        "+ SwitchMode.Value",
+        "or true",
+        "& 1",
+        "eq true",
+        "neq false",
+        "<< 1",
+    ] {
+        let src = format!("local n = SwitchMode.Value {op};");
+        assert!(codes(&p, &src).contains(&TypeCode::T021), "{src}");
+    }
+    for expr in [
+        "SwitchMode.Value eq Switch State.Off",
+        "SwitchMode.Value + Unknown Name",
+    ] {
+        assert!(
+            !codes(&p, &format!("local n = {expr};")).contains(&TypeCode::T021),
+            "{expr}"
+        );
+    }
+}
+
+#[test]
+fn native_hex_references_are_not_unsigned_numbers() {
+    let p = proj();
+    for name in ["0XFF", "0x1u", "0xAAU"] {
+        assert!(
+            codes(&p, &format!("local n = {name};")).contains(&TypeCode::T001),
+            "{name}"
+        );
+    }
+    assert!(!codes(&p, "local n = 0xFF;").contains(&TypeCode::T001));
+}
+
+#[test]
+fn enum_objects_and_local_values_have_different_methods() {
+    let p = proj();
+    for method in ["AsFloat", "AsUnsignedInteger"] {
+        let src = format!("local x = SwitchMode.Value.{method}();");
+        assert!(codes(&p, &src).contains(&TypeCode::T001), "{src}");
+    }
+    assert!(!codes(&p, "local x = SwitchMode.Value.AsInteger();").contains(&TypeCode::T001));
+    assert!(
+        codes(&p, "local m = SwitchMode.Value; local x = m.AsInteger();").contains(&TypeCode::T001)
+    );
+    assert!(codes(&p, "local m = Switch State.On; System.Unused(m);").contains(&TypeCode::T065));
+    assert!(
+        codes(&p, "SwitchMode.Value = SwitchMode.Value.AsInteger();").contains(&TypeCode::T030)
+    );
+}
+
+#[test]
 fn t021_flags_enum_vs_integer() {
     let p = proj();
     // SwitchMode.Value is enum; comparing to integer literal 1.
@@ -707,59 +762,4 @@ fn t030_carries_declaration_related_location() {
     let r = d.related.first().expect("related declaration attached");
     assert_eq!(r.place, RelatedPlace::Project { line: def_line });
     assert!(r.message.contains("declared"), "{:?}", r.message);
-}
-
-#[test]
-fn native_enum_binary_operations_require_matching_equality_operands() {
-    let p = proj();
-    for op in [
-        "+ 1",
-        "+ SwitchMode.Value",
-        "or true",
-        "& 1",
-        "eq true",
-        "neq false",
-        "<< 1",
-    ] {
-        let src = format!("local n = SwitchMode.Value {op};");
-        assert!(codes(&p, &src).contains(&TypeCode::T021), "{src}");
-    }
-    for expr in [
-        "SwitchMode.Value eq Switch State.Off",
-        "SwitchMode.Value + Unknown Name",
-    ] {
-        assert!(
-            !codes(&p, &format!("local n = {expr};")).contains(&TypeCode::T021),
-            "{expr}"
-        );
-    }
-}
-
-#[test]
-fn native_hex_references_are_not_unsigned_numbers() {
-    let p = proj();
-    for name in ["0XFF", "0x1u", "0xAAU"] {
-        assert!(
-            codes(&p, &format!("local n = {name};")).contains(&TypeCode::T001),
-            "{name}"
-        );
-    }
-    assert!(!codes(&p, "local n = 0xFF;").contains(&TypeCode::T001));
-}
-
-#[test]
-fn enum_objects_and_local_values_have_different_methods() {
-    let p = proj();
-    for method in ["AsFloat", "AsUnsignedInteger"] {
-        let src = format!("local x = SwitchMode.Value.{method}();");
-        assert!(codes(&p, &src).contains(&TypeCode::T001), "{src}");
-    }
-    assert!(!codes(&p, "local x = SwitchMode.Value.AsInteger();").contains(&TypeCode::T001));
-    assert!(
-        codes(&p, "local m = SwitchMode.Value; local x = m.AsInteger();").contains(&TypeCode::T001)
-    );
-    assert!(codes(&p, "local m = Switch State.On; System.Unused(m);").contains(&TypeCode::T065));
-    assert!(
-        codes(&p, "SwitchMode.Value = SwitchMode.Value.AsInteger();").contains(&TypeCode::T030)
-    );
 }
