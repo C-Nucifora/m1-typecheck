@@ -13,6 +13,24 @@ impl super::Rule for Rule {
         let Some(op) = node.child_by_field(Field::Operator) else {
             return;
         };
+        // A word operator glued to a number is part of a name. Reporting a
+        // constant comparison in that case would contradict M1 Build 1338.
+        if matches!(op.kind(), Kind::Eq | Kind::Neq | Kind::And | Kind::Or)
+            && let Some(left) = node.child_by_field(Field::Left)
+            && let Some(number) = trailing_number(left)
+            && number.byte_range().end == op.byte_range().start
+        {
+            out.push(make(
+                TypeCode::T123,
+                &op,
+                Severity::Error,
+                format!(
+                    "separate `{}` from the preceding number. M1 Build reads `{}{}` as a name (Error 1338)",
+                    op.text(), number.text(), op.text()
+                ),
+            ));
+            return;
+        }
         if matches!(
             op.text(),
             "<" | "<=" | ">" | ">=" | "==" | "!=" | "eq" | "neq"
@@ -29,6 +47,20 @@ impl super::Rule for Rule {
                     op.text()
                 ),
             ));
+        }
+    }
+}
+
+fn trailing_number(mut node: Node) -> Option<Node> {
+    loop {
+        node = match node.kind() {
+            Kind::Number => return Some(node),
+            Kind::BinaryExpression => node.child_by_field(Field::Right)?,
+            Kind::UnaryExpression => node
+                .named_children()
+                .into_iter()
+                .find(|c| crate::typer::is_expr(c.kind()))?,
+            _ => return None,
         }
     }
 }

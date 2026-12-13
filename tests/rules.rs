@@ -236,3 +236,28 @@ fn local_names_can_be_reused_in_sibling_branches_only() {
     assert!(codes("local x = 2; if (x > 1) { local x = 3; }").contains(&TypeCode::T122));
     assert!(!codes("if (b) { local x = 1; } else { local x = 2; }").contains(&TypeCode::T122));
 }
+
+#[test]
+fn separate_word_operators_from_preceding_numbers() {
+    for expr in [
+        "17neq(20 << 9)",
+        "18eq(16 >> 14)",
+        "1+2eq(3)",
+        "1ueq(2)",
+        "1and(2)",
+        "1or(2)",
+    ] {
+        let got = codes(&format!("local b = {expr};"));
+        assert!(got.contains(&TypeCode::T123), "{expr}: {got:?}");
+        assert!(!got.contains(&TypeCode::T118), "{expr}");
+    }
+    for expr in [
+        "(1)eq(2)",
+        "1 eq(2)",
+        "1/*gap*/eq(2)",
+        "(3 - 12)neq(9 ^ 24)",
+    ] {
+        let got = codes(&format!("local b = {expr};"));
+        assert!(!got.contains(&TypeCode::T123), "{expr}: {got:?}");
+    }
+}
