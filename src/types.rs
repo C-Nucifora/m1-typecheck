@@ -41,11 +41,19 @@ pub fn type_of_number_literal(text: &str) -> ValueType {
     if lower.ends_with('u') {
         return ValueType::Unsigned;
     }
-    // Float if it has a decimal point or a (non-hex) exponent.
-    if t.contains('.') || lower.contains('e') {
-        return ValueType::Float;
+    // Only the literal parts can contain an exponent. The E in 1$(SEG)
+    // belongs to the expand counter.
+    let mut rest = lower.as_str();
+    loop {
+        let (digits, tail) = rest.split_once("$(").unwrap_or((rest, ""));
+        if digits.contains(['.', 'e']) {
+            return ValueType::Float;
+        }
+        let Some((_, suffix)) = tail.split_once(')') else {
+            return ValueType::Integer;
+        };
+        rest = suffix;
     }
-    ValueType::Integer
 }
 
 /// Result type of an arithmetic binary op over two operand types.
