@@ -746,3 +746,20 @@ fn native_hex_references_are_not_unsigned_numbers() {
     }
     assert!(!codes(&p, "local n = 0xFF;").contains(&TypeCode::T001));
 }
+
+#[test]
+fn enum_objects_and_local_values_have_different_methods() {
+    let p = proj();
+    for method in ["AsFloat", "AsUnsignedInteger"] {
+        let src = format!("local x = SwitchMode.Value.{method}();");
+        assert!(codes(&p, &src).contains(&TypeCode::T001), "{src}");
+    }
+    assert!(!codes(&p, "local x = SwitchMode.Value.AsInteger();").contains(&TypeCode::T001));
+    assert!(
+        codes(&p, "local m = SwitchMode.Value; local x = m.AsInteger();").contains(&TypeCode::T001)
+    );
+    assert!(codes(&p, "local m = Switch State.On; System.Unused(m);").contains(&TypeCode::T065));
+    assert!(
+        codes(&p, "SwitchMode.Value = SwitchMode.Value.AsInteger();").contains(&TypeCode::T030)
+    );
+}

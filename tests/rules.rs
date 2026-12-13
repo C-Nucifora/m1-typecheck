@@ -205,3 +205,34 @@ fn native_shift_counts_must_fit_the_word() {
         );
     }
 }
+
+#[test]
+fn native_boolean_conditions_and_operators() {
+    for src in [
+        "if (true) {}",
+        "local x = false ? 1 : 2;",
+        "local x = not (true);",
+    ] {
+        assert!(codes(src).contains(&TypeCode::T121), "{src}");
+    }
+    assert!(!codes("local b = true; if (not b) {}").contains(&TypeCode::T121));
+    for expr in [
+        "1 == 2",
+        "1 != 2",
+        "true && true",
+        "false || false",
+        "!true",
+    ] {
+        assert!(
+            codes(&format!("local b = {expr};")).contains(&TypeCode::T123),
+            "{expr}"
+        );
+    }
+    assert!(!codes("local b = 1 eq 2; // != &&").contains(&TypeCode::T123));
+}
+
+#[test]
+fn local_names_can_be_reused_in_sibling_branches_only() {
+    assert!(codes("local x = 2; if (x > 1) { local x = 3; }").contains(&TypeCode::T122));
+    assert!(!codes("if (b) { local x = 1; } else { local x = 2; }").contains(&TypeCode::T122));
+}
