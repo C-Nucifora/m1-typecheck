@@ -26,8 +26,8 @@ impl super::Rule for Rule {
 
 impl Rule {
     /// Compound assignment (`+=`, `-=`, `*=`, `/=`) whose target is integral and
-    /// whose value is a float narrows on store: the float result is truncated
-    /// back into the integer target. Flag it; the reverse (`floatCh += intVal`)
+    /// whose value is a float fails with Error 1320.
+    /// The reverse (`floatCh += intVal`)
     /// is safe widening and is left alone.
     fn check_compound_assign(&self, node: &Node, scope: &Scope, out: &mut Vec<TypeDiagnostic>) {
         let Some(op) = node.child_by_field(Field::Operator) else {
@@ -49,8 +49,8 @@ impl Rule {
             out.push(make(
                 TypeCode::T003,
                 node,
-                Severity::Warning,
-                "float value narrows to an integer target; use Convert.ToInteger".into(),
+                Severity::Error,
+                "M1 Build Error 1320: convert the float to the target integer type before compound assignment".into(),
             ));
         }
     }

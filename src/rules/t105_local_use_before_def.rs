@@ -77,11 +77,12 @@ fn walk_refs(
         // Only a *reference* identifier matters: the declaration's own `name`
         // node, a `<Type>` annotation name, and a member-path segment are not
         // value reads of a local.
-        let is_reference = node.parent().is_none_or(|p| {
-            !matches!(
-                p.kind(),
-                Kind::LocalDeclaration | Kind::TypeAnnotation | Kind::MemberExpression
-            )
+        let is_reference = node.parent().is_none_or(|p| match p.kind() {
+            Kind::LocalDeclaration => p
+                .child_by_field(Field::Value)
+                .is_some_and(|value| value.byte_range() == node.byte_range()),
+            Kind::TypeAnnotation | Kind::MemberExpression => false,
+            _ => true,
         });
         if is_reference && let Some(&decl_start) = first_decl.get(name) {
             let start = node.byte_range().start;

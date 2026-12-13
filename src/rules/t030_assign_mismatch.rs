@@ -174,15 +174,6 @@ fn check_local_declaration(node: &Node, scope: &Scope, out: &mut Vec<TypeDiagnos
     let Some(init) = node.child_by_field(Field::Value) else {
         return;
     };
-    if declared == ValueType::Unsigned && is_negative_literal(&init) {
-        out.push(make(
-            TypeCode::T030,
-            node,
-            Severity::Warning,
-            "negative initial value for an `<Unsigned Integer>` local".into(),
-        ));
-        return;
-    }
     let init_ty = type_of(init, scope);
     if !init_ty.is_known() {
         return;
@@ -197,6 +188,13 @@ fn check_local_declaration(node: &Node, scope: &Scope, out: &mut Vec<TypeDiagnos
                 render_type(declared, scope),
                 render_type(init_ty, scope)
             ),
+        ));
+    } else if declared == ValueType::Unsigned && is_negative_literal(&init) {
+        out.push(make(
+            TypeCode::T030,
+            node,
+            Severity::Warning,
+            "negative initial value for an `<Unsigned Integer>` local".into(),
         ));
     }
 }

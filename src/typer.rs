@@ -4,6 +4,39 @@ use crate::symbols::SymbolKind;
 use crate::types::{ValueType, numeric_join, type_of_number_literal};
 use m1_core::{Kind, Node};
 
+/// Read a literal through signs and parentheses, without folding expressions.
+pub(crate) fn integer_literal(mut node: Node) -> Option<i64> {
+    let mut sign = 1;
+    while matches!(
+        node.kind(),
+        Kind::ParenthesizedExpression | Kind::UnaryExpression
+    ) {
+        if node.kind() == Kind::UnaryExpression {
+            let op = node
+                .children()
+                .into_iter()
+                .find(|c| matches!(c.kind(), Kind::Minus | Kind::Plus))?;
+            if op.kind() == Kind::Minus {
+                sign = -sign;
+            }
+        }
+        node = node
+            .named_children()
+            .into_iter()
+            .find(|c| is_expr(c.kind()))?;
+    }
+    let text = node.text();
+    if node.kind() != Kind::Number || crate::types::number_is_reference(text) {
+        return None;
+    }
+    let value = if let Some(hex) = text.strip_prefix("0x") {
+        u32::from_str_radix(hex, 16).ok()?
+    } else {
+        text.trim_end_matches(['u', 'U']).parse::<u32>().ok()?
+    };
+    Some(sign * i64::from(value))
+}
+
 /// Type the first expression found in a parsed source string. Test/utility entry.
 pub fn type_of_source_expr(src: &str, scope: &Scope) -> ValueType {
     let cst = m1_core::parse(src);

@@ -157,3 +157,162 @@ fn t030_signed_unsigned_mismatch_stays_a_warning() {
         assert_eq!(d.inner.severity, m1_core::Severity::Warning);
     }
 }
+
+#[test]
+fn native_literal_limits_include_compiler_overflow_and_underflow() {
+    for n in [
+        "2147483648",
+        "-2147483648",
+        "4294967296u",
+        "0x100000000",
+        "3.4028236e38",
+        "1.0e-46",
+    ] {
+        assert!(
+            codes(&format!("local n = {n};")).contains(&TypeCode::T119),
+            "{n}"
+        );
+    }
+    for n in [
+        "2147483647",
+        "4294967295U",
+        "0xFFFFFFFF",
+        "0x00000000ff",
+        "3.4028235e38",
+        "1.0e-45",
+        "0.0e-500",
+    ] {
+        assert!(
+            !codes(&format!("local n = {n};")).contains(&TypeCode::T119),
+            "{n}"
+        );
+    }
+}
+
+#[test]
+fn native_shift_counts_must_fit_the_word() {
+    for src in [
+        "local x = 1 << 32;",
+        "local x = 1 >> (-1);",
+        "local x = 1; x <<= 0x20;",
+    ] {
+        assert!(codes(src).contains(&TypeCode::T120), "{src}");
+    }
+    for rhs in ["0", "31", "31u", "unknown", "(33 - 3)"] {
+        assert!(
+            !codes(&format!("local x = 1 << {rhs};")).contains(&TypeCode::T120),
+            "{rhs}"
+        );
+    }
+}
+
+#[test]
+fn native_boolean_conditions_and_operators() {
+    for src in [
+        "if (true) {}",
+        "local x = false ? 1 : 2;",
+        "local x = not (true);",
+    ] {
+        assert!(codes(src).contains(&TypeCode::T121), "{src}");
+    }
+    assert!(!codes("local b = true; if (not b) {}").contains(&TypeCode::T121));
+    for expr in [
+        "1 == 2",
+        "1 != 2",
+        "true && true",
+        "false || false",
+        "!true",
+    ] {
+        assert!(
+            codes(&format!("local b = {expr};")).contains(&TypeCode::T123),
+            "{expr}"
+        );
+    }
+    assert!(!codes("local b = 1 eq 2; // != &&").contains(&TypeCode::T123));
+}
+
+#[test]
+fn local_names_can_be_reused_in_sibling_branches_only() {
+    assert!(codes("local x = 2; if (x > 1) { local x = 3; }").contains(&TypeCode::T122));
+    assert!(!codes("if (b) { local x = 1; } else { local x = 2; }").contains(&TypeCode::T122));
+}
+
+#[test]
+fn separate_word_operators_from_preceding_numbers() {
+    for expr in [
+        "17neq(20 << 9)",
+        "18eq(16 >> 14)",
+        "1+2eq(3)",
+        "1ueq(2)",
+        "1and(2)",
+        "1or(2)",
+    ] {
+        let got = codes(&format!("local b = {expr};"));
+        assert!(got.contains(&TypeCode::T123), "{expr}: {got:?}");
+        assert!(!got.contains(&TypeCode::T118), "{expr}");
+    }
+    for expr in [
+        "(1)eq(2)",
+        "1 eq(2)",
+        "1/*gap*/eq(2)",
+        "(3 - 12)neq(9 ^ 24)",
+    ] {
+        let got = codes(&format!("local b = {expr};"));
+        assert!(!got.contains(&TypeCode::T123), "{expr}: {got:?}");
+    }
+}
+
+#[test]
+fn fold_shift_counts_with_native_word_width() {
+    for count in [
+        "15 + 17",
+        "1 - 2",
+        "4 << 29",
+        "64 / 2",
+        "31u - 32u",
+        "8 | 32",
+        "~0",
+        "17 + 15u",
+    ] {
+        let src = format!("local x = 1 >> ({count});");
+        assert!(codes(&src).contains(&TypeCode::T120), "{src}");
+    }
+    assert!(codes("local x = 1; x <<= (2 * 16);").contains(&TypeCode::T120));
+    for count in [
+        "32 - 1",
+        "34 % 33",
+        "4294967295u + 1u",
+        "1 / 0",
+        "n + 32",
+        "1.0 + 32",
+    ] {
+        let src = format!("local x = 1 << ({count});");
+        assert!(!codes(&src).contains(&TypeCode::T120), "{src}");
+    }
+}
+
+#[test]
+fn diagnose_signed_constant_overflow_at_the_operation() {
+    for expr in [
+        "2147483647 + 1",
+        "(0 - 2147483647) - 2",
+        "46341 * 46341",
+        "n & ((13 << 26) * 29)",
+        "(1 << 31) * -1",
+    ] {
+        let got = codes(&format!("local x = {expr};"));
+        assert!(got.contains(&TypeCode::T124), "{expr}: {got:?}");
+    }
+    for expr in [
+        "2147483647 + 1u",
+        "4294967295u + 1u",
+        "46340 * 46340",
+        "1 << 31",
+        "n + 2147483647",
+    ] {
+        assert!(
+            !codes(&format!("local x = {expr};")).contains(&TypeCode::T124),
+            "{expr}"
+        );
+    }
+}

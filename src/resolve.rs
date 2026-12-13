@@ -200,6 +200,31 @@ pub fn resolve<'p>(path: &str, scope: &Scope<'p>) -> Resolution<'p> {
         }
     }
 
+    // The enum conversion belongs to the project object. A local holds
+    // the enum value only and has no such method (M1 Build Error 1352).
+    if let Some((owner, method @ ("AsInteger" | "AsUnsignedInteger" | "AsFloat"))) =
+        path.rsplit_once('.')
+    {
+        match resolve(owner, scope) {
+            Resolution::Local(ValueType::Enum(id)) if !table.enum_is_open(id) => {
+                return Resolution::Unresolved;
+            }
+            Resolution::Symbol(symbol)
+                if matches!(
+                    symbol.kind,
+                    crate::symbols::SymbolKind::Parameter | crate::symbols::SymbolKind::Channel
+                ) && matches!(symbol.value_type, ValueType::Enum(id) if !table.enum_is_open(id)) =>
+            {
+                return if method == "AsInteger" {
+                    Resolution::BuiltinFn(intr.object_method(method))
+                } else {
+                    Resolution::Unresolved
+                };
+            }
+            _ => {}
+        }
+    }
+
     // 4. Accessor/method on a resolved symbol: if any *proper prefix* of the
     //    path resolves to a symbol, the trailing segments are a built-in
     //    accessor/method (e.g. `Channel.AsInteger`, `Param.Set`) — opaque, not a

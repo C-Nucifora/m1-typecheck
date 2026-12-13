@@ -1,17 +1,8 @@
 //! T004 — signed/unsigned ordering comparison.
 //!
-//! Ordering an `Unsigned` value against a signed `Integer` (`<`, `>`, `<=`,
-//! `>=`) is where signed/unsigned mixing actually bites: the operand is
-//! promoted and the comparison can flip versus the programmer's intent (e.g.
-//! `unsignedCh < signedOffset` when the signed side is negative wraps). Unlike
-//! arithmetic mixing (which M1 Build handles implicitly across the corpus), the
-//! ordering result genuinely diverges, so it is worth a warning.
-//!
-//! Scope is deliberately narrow (#18, Option 1): only ordering comparisons, and
-//! only when *both* operands are non-literal. Integer/hex literals carry a sign
-//! the compiler knows at compile time, so `unsignedCh < 5` / `signedCh < 0xFF`
-//! are allowed — flagging them was the bulk of the false positives a blanket
-//! rule produced on the corpus.
+//! Native compilation rejects unsigned ordering against a negative signed
+//! literal (Error 1525). Nonnegative literals remain valid. Equality and
+//! inequality do not have this restriction.
 use crate::diagnostics::{TypeCode, TypeDiagnostic, make};
 use crate::resolve::Scope;
 use crate::typer::{is_expr, type_of};
@@ -40,15 +31,17 @@ impl super::Rule for Rule {
         let (Some(l), Some(r)) = (ops.first(), ops.get(1)) else {
             return;
         };
-        // Allow literal operands: the compiler knows their sign at compile time.
-        // This sees through a leading unary `-`/`+` (`-5`) and parentheses (`(5)`),
-        // which wrap the literal in a Unary/Parenthesized node but are still
-        // compile-time-known (#96).
-        if is_numeric_literal(l) || is_numeric_literal(r) {
+        let (lt, rt) = (type_of(*l, scope), type_of(*r, scope));
+        if !signed_unsigned(lt, rt) {
             return;
         }
-        let (lt, rt) = (type_of(*l, scope), type_of(*r, scope));
-        if signed_unsigned(lt, rt) {
+        if is_numeric_literal(l) || is_numeric_literal(r) {
+            let signed = if lt == ValueType::Integer { l } else { r };
+            if crate::typer::integer_literal(*signed).is_some_and(|n| n < 0) {
+                out.push(make(TypeCode::T004, node, Severity::Error,
+                    "ordering compares an unsigned value with a negative integer (M1 Build Error 1525)".into()));
+            }
+        } else {
             out.push(make(
                 TypeCode::T004,
                 node,
@@ -136,22 +129,14 @@ mod tests {
     }
 
     #[test]
-    fn allows_negative_and_parenthesized_literal_operands() {
-        // #96: a negative literal (`-5`, a UnaryExpression) and a parenthesized
-        // literal (`(5)`, a ParenthesizedExpression) are still compile-time-known
-        // literals, so they must be exempt exactly like a bare `5` is.
-        for src in [
-            "local x = u < -5;\n",
-            "local x = -5 < u;\n",
-            "local x = u < (5);\n",
-            "local x = u < (-5);\n",
-            "local x = u < -(5);\n",
-        ] {
-            let out = diags(src, &[("u", ValueType::Unsigned)]);
-            assert!(
-                out.is_empty(),
-                "literal operand `{src}` should be allowed, got {out:?}"
-            );
+    fn checks_negative_signed_literals_through_parentheses() {
+        for expr in ["u < -5", "-5 < u", "u < (-5)", "u < -(5)", "1u < -1"] {
+            let out = diags(&format!("local x = {expr};"), &[("u", ValueType::Unsigned)]);
+            assert_eq!(out.len(), 1, "{expr}: {out:?}");
+            assert_eq!(out[0].code, TypeCode::T004);
+        }
+        for expr in ["u < (5)", "u < -0", "u eq -1", "u > 1"] {
+            assert!(diags(&format!("local x = {expr};"), &[("u", ValueType::Unsigned)]).is_empty());
         }
     }
 

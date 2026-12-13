@@ -5,6 +5,8 @@ use crate::resolve::Scope;
 use m1_core::Node;
 use std::path::Path;
 
+mod constant_integers;
+mod native_expressions;
 pub mod t001_unresolved;
 pub mod t002_float_eq;
 pub mod t003_int_float_mix;
@@ -31,6 +33,8 @@ pub mod t105_local_use_before_def;
 pub mod t106_group_not_value_provider;
 pub mod t116_user_return_calls;
 mod t118_constant_comparison;
+mod t119_literal_range;
+mod t122_duplicate_local;
 
 pub trait Rule: Send + Sync {
     fn check_node(&self, node: &Node, scope: &Scope, out: &mut Vec<TypeDiagnostic>);
@@ -114,6 +118,8 @@ impl Default for Registry {
                 Box::new(t086_unit_mismatch::Rule),
                 Box::new(t084_expand_bounds::Rule),
                 Box::new(t118_constant_comparison::Rule),
+                Box::new(t119_literal_range::Rule),
+                Box::new(native_expressions::Rule),
                 Box::new(t106_group_not_value_provider::Rule),
             ],
         }
@@ -174,30 +180,35 @@ fn collect_local_declarations(
         // kind-exclusion heuristic, which dropped Identifier initialisers
         // (`local b = a;`) and so left every derived local Unknown.
         let t = declared.unwrap_or_else(|| match n.child_by_field(Field::Value) {
-            // A *call* initializer is typed with the project in scope so a
-            // user-function call resolves to its inferred return type (#110);
-            // built-in calls already resolve project-lessly (intrinsics) so
-            // this only adds user-function returns — it does NOT type
-            // channel-read locals (`local x = Some Channel;` stays Unknown,
-            // which is the separate concern of project-aware local typing).
-            // Everything else stays project-less, typed only against the
-            // locals declared so far (declaration-order threading), so a
-            // backward reference resolves while `local x = x;` stays Unknown.
+            // Keep project-derived primitive guesses out of local inference.
+            // Enum identities are explicit in the project and can be propagated
+            // through direct reads and enum member literals.
             Some(init) => {
-                let (g, p) = if init.kind() == m1_core::Kind::CallExpression {
-                    (group, project)
-                } else {
-                    (None, None)
+                let local_scope = Scope {
+                    locals: locals.clone(),
+                    group: group.map(str::to_string),
+                    project,
+                    fn_symbol: None,
                 };
-                crate::typer::type_of(
-                    init,
-                    &Scope {
-                        locals: locals.clone(),
-                        group: g.map(str::to_string),
-                        project: p,
-                        fn_symbol: None,
-                    },
-                )
+                if init.kind() == m1_core::Kind::CallExpression {
+                    crate::typer::type_of(init, &local_scope)
+                } else if matches!(
+                    init.kind(),
+                    m1_core::Kind::Identifier | m1_core::Kind::MemberExpression
+                ) && let ty @ ValueType::Enum(_) =
+                    crate::typer::type_of(init, &local_scope)
+                {
+                    ty
+                } else {
+                    crate::typer::type_of(
+                        init,
+                        &Scope {
+                            group: None,
+                            project: None,
+                            ..local_scope
+                        },
+                    )
+                }
             }
             None => ValueType::Unknown,
         });
@@ -366,8 +377,10 @@ pub fn run_with(
     } else {
         walk(cst.root(), registry, &scope, &mut diagnostics);
     }
+    constant_integers::check(cst.root(), &mut diagnostics);
     crate::flow::single_assignment(cst.root(), &scope, &mut diagnostics);
     t091_local_case::check(cst.root(), &scope, &mut diagnostics);
+    t122_duplicate_local::check(cst.root(), &mut diagnostics);
     // M1 local use-before-definition (manual p.34, T105): a local read that
     // textually precedes its `local` declaration. A positional pass — the base
     // resolver registers locals position-lessly, so a forward reference still

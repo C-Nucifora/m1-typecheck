@@ -10,7 +10,11 @@ impl super::Rule for Rule {
         // Only check a member-expression or bare identifier that is NOT part of a
         // larger member-expression (avoid double-checking every prefix). We
         // evaluate each full path once at its outermost node.
-        if !matches!(node.kind(), Kind::Identifier | Kind::MemberExpression) {
+        // The parser keeps some references in number nodes. M1 Build
+        // looks up the expanded name in the same scope as other references.
+        let numeric_reference =
+            node.kind() == Kind::Number && crate::types::number_is_reference(node.text());
+        if !numeric_reference && !matches!(node.kind(), Kind::Identifier | Kind::MemberExpression) {
             return;
         }
         if let Some(parent) = node.parent() {
