@@ -213,8 +213,7 @@ pub fn resolve<'p>(path: &str, scope: &Scope<'p>) -> Resolution<'p> {
                 if matches!(
                     symbol.kind,
                     crate::symbols::SymbolKind::Parameter | crate::symbols::SymbolKind::Channel
-                ) && let ValueType::Enum(id) = symbol.value_type
-                    && !table.enum_is_open(id) =>
+                ) && matches!(symbol.value_type, ValueType::Enum(id) if !table.enum_is_open(id)) =>
             {
                 return if method == "AsInteger" {
                     Resolution::BuiltinFn(intr.object_method(method))
