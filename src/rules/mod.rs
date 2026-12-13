@@ -5,6 +5,7 @@ use crate::resolve::Scope;
 use m1_core::Node;
 use std::path::Path;
 
+mod constant_integers;
 mod native_expressions;
 pub mod t001_unresolved;
 pub mod t002_float_eq;
@@ -33,7 +34,6 @@ pub mod t106_group_not_value_provider;
 pub mod t116_user_return_calls;
 mod t118_constant_comparison;
 mod t119_literal_range;
-mod t120_shift_count;
 mod t122_duplicate_local;
 
 pub trait Rule: Send + Sync {
@@ -119,7 +119,6 @@ impl Default for Registry {
                 Box::new(t084_expand_bounds::Rule),
                 Box::new(t118_constant_comparison::Rule),
                 Box::new(t119_literal_range::Rule),
-                Box::new(t120_shift_count::Rule),
                 Box::new(native_expressions::Rule),
                 Box::new(t106_group_not_value_provider::Rule),
             ],
@@ -378,6 +377,7 @@ pub fn run_with(
     } else {
         walk(cst.root(), registry, &scope, &mut diagnostics);
     }
+    constant_integers::check(cst.root(), &mut diagnostics);
     crate::flow::single_assignment(cst.root(), &scope, &mut diagnostics);
     t091_local_case::check(cst.root(), &scope, &mut diagnostics);
     t122_duplicate_local::check(cst.root(), &mut diagnostics);

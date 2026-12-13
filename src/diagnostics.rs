@@ -70,6 +70,7 @@ pub enum TypeCode {
     T121, // invalid-boolean-expression
     T122, // duplicate-local
     T123, // unsupported-operator
+    T124, // constant-integer-overflow
 }
 
 impl TypeCode {
@@ -142,6 +143,7 @@ impl TypeCode {
             TypeCode::T121 => "T121",
             TypeCode::T122 => "T122",
             TypeCode::T123 => "T123",
+            TypeCode::T124 => "T124",
         }
     }
 
@@ -218,6 +220,7 @@ impl TypeCode {
             TypeCode::T121 => "invalid-boolean-expression",
             TypeCode::T122 => "duplicate-local",
             TypeCode::T123 => "unsupported-operator",
+            TypeCode::T124 => "constant-integer-overflow",
         }
     }
 
@@ -232,7 +235,7 @@ impl TypeCode {
             T050, T060, T061, T062, T063, T064, T065, T070, T071, T080, T081, T082, T083, T084,
             T085, T086, T087, T088, T089, T090, T091, T092, T093, T094, T095, T096, T097, T098,
             T099, T100, T101, T102, T103, T104, T105, T106, T107, T108, T109, T110, T111, T112,
-            T113, T114, T115, T116, T117, T118, T119, T120, T121, T122, T123,
+            T113, T114, T115, T116, T117, T118, T119, T120, T121, T122, T123, T124,
         ]
     }
 }
@@ -385,6 +388,6 @@ mod tests {
             );
         }
         // Catalogue size tracks the enum (bump both together).
-        assert_eq!(codes.len(), 67);
+        assert_eq!(codes.len(), 68);
     }
 }

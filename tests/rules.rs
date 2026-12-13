@@ -261,3 +261,58 @@ fn separate_word_operators_from_preceding_numbers() {
         assert!(!got.contains(&TypeCode::T123), "{expr}: {got:?}");
     }
 }
+
+#[test]
+fn fold_shift_counts_with_native_word_width() {
+    for count in [
+        "15 + 17",
+        "1 - 2",
+        "4 << 29",
+        "64 / 2",
+        "31u - 32u",
+        "8 | 32",
+        "~0",
+        "17 + 15u",
+    ] {
+        let src = format!("local x = 1 >> ({count});");
+        assert!(codes(&src).contains(&TypeCode::T120), "{src}");
+    }
+    assert!(codes("local x = 1; x <<= (2 * 16);").contains(&TypeCode::T120));
+    for count in [
+        "32 - 1",
+        "34 % 33",
+        "4294967295u + 1u",
+        "1 / 0",
+        "n + 32",
+        "1.0 + 32",
+    ] {
+        let src = format!("local x = 1 << ({count});");
+        assert!(!codes(&src).contains(&TypeCode::T120), "{src}");
+    }
+}
+
+#[test]
+fn diagnose_signed_constant_overflow_at_the_operation() {
+    for expr in [
+        "2147483647 + 1",
+        "(0 - 2147483647) - 2",
+        "46341 * 46341",
+        "n & ((13 << 26) * 29)",
+        "(1 << 31) * -1",
+    ] {
+        let got = codes(&format!("local x = {expr};"));
+        assert!(got.contains(&TypeCode::T124), "{expr}: {got:?}");
+    }
+    for expr in [
+        "2147483647 + 1u",
+        "4294967295u + 1u",
+        "46340 * 46340",
+        "1 << 31",
+        "n + 2147483647",
+    ] {
+        assert!(
+            !codes(&format!("local x = {expr};")).contains(&TypeCode::T124),
+            "{expr}"
+        );
+    }
+}
