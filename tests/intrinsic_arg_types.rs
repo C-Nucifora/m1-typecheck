@@ -147,6 +147,8 @@ fn both_documented_buffered_open_overloads_are_valid() {
     let enabled = ["T064".to_string()].into();
     for source in [
         "local h = CanComms.RxOpenStandardBuffered(2, true);\n",
+        "local h = CanComms.RxOpenExtendedBuffered(2, true);\n",
+        "local h = CanComms.RxOpenExtendedBuffered(2, 0x500, 0x00, true);\n",
         "local h = CanComms.RxOpenStandardBuffered(2, 0x500, 0x00, true);\n",
     ] {
         let result = check_script_with(&enabled, None, None, source);
