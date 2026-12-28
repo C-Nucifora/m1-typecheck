@@ -132,6 +132,8 @@ The export and T041 compare the same resolved project paths. Both accept
 `Gain` and `Root.Gain` for a parameter declared as `Root.Gain`. A matching
 path in another namespace stays intact. A baseline with duplicate paths
 or a name matching two project components fails before any output is written.
+Full inventories and XML exports also reject names that would become
+ambiguous after removing the implicit `Root.` prefix.
 A successful export can contain missing parameters. Use
 `m1-typecheck --project Project.m1prj --select T041 --strict` to fail CI
 when coverage is incomplete.

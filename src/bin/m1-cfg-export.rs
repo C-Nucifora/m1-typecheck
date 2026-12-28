@@ -12,7 +12,7 @@
 //! `.m1prj`, not the cfg, so it is only surfaced by the `json`/`csv` formats.
 use clap::{Parser, ValueEnum};
 use m1_typecheck::Project;
-use m1_typecheck::symbols::{Symbol, SymbolKind};
+use m1_typecheck::symbols::{Symbol, SymbolKind, m1cfg};
 use m1_typecheck::types::ValueType;
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -107,10 +107,30 @@ fn run(cli: &Cli) -> Result<String, String> {
         .iter()
         .filter(|s| s.kind == SymbolKind::Parameter)
         .filter(|s| !cli.missing_only || !project.has_calibration_entry(&s.path))
-        .map(entry_for)
-        .collect();
+        .map(|symbol| {
+            let entry = entry_for(symbol);
+            // Full inventories and every XML export need names that can
+            // resolve back to the original symbol. A missing-only JSON or
+            // CSV report can still identify a single absent vendor path.
+            if (!cli.missing_only || matches!(cli.format, Format::Cfg))
+                && m1cfg::calibration_path(project.symbols(), &entry.name)? != symbol.path
+            {
+                return Err(format!(
+                    "cannot represent {:?} as a calibration name",
+                    symbol.path
+                ));
+            }
+            Ok(entry)
+        })
+        .collect::<Result<_, String>>()?;
     // Stable, diff-friendly ordering.
     entries.sort_by(|a, b| a.name.cmp(&b.name));
+    if let Some(pair) = entries.windows(2).find(|pair| pair[0].name == pair[1].name) {
+        return Err(format!(
+            "ambiguous calibration path {:?} in export",
+            pair[0].name
+        ));
+    }
 
     Ok(match cli.format {
         Format::Cfg => to_cfg(&entries),

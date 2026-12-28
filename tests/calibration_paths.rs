@@ -132,3 +132,54 @@ fn malformed_or_ambiguous_baselines_leave_existing_output_intact() {
         );
     }
 }
+
+#[test]
+fn full_exports_reject_names_that_would_resolve_to_multiple_symbols() {
+    let dir = fixture("ambiguous_export", &["Vendor.C", "Root.Vendor.C"], "");
+    let output = dir.join("result");
+    let report = missing(&dir, &[]);
+    assert!(
+        !report.status.success(),
+        "missing-only inventory had duplicate names"
+    );
+    for format in ["cfg", "json", "csv"] {
+        fs::write(&output, "prior").unwrap();
+        let result = Command::new(env!("CARGO_BIN_EXE_m1-cfg-export"))
+            .current_dir(&dir)
+            .args(["Project.m1prj", "--format", format, "--output", "result"])
+            .output()
+            .unwrap();
+        assert!(!result.status.success(), "{format} unexpectedly succeeded");
+        assert!(String::from_utf8_lossy(&result.stderr).contains("ambiguous calibration path"));
+        assert!(result.stdout.is_empty());
+        assert_eq!(fs::read_to_string(&output).unwrap(), "prior");
+    }
+}
+
+#[test]
+fn unambiguous_cfg_export_is_reusable_as_a_baseline() {
+    let dir = fixture("roundtrip_export", &["Vendor.C", "Root.Pump.Gain"], "");
+    let exported = Command::new(env!("CARGO_BIN_EXE_m1-cfg-export"))
+        .current_dir(&dir)
+        .args(["Project.m1prj", "--output", "generated.m1cfg"])
+        .output()
+        .unwrap();
+    assert!(exported.status.success(), "{exported:?}");
+    let missing = Command::new(env!("CARGO_BIN_EXE_m1-cfg-export"))
+        .current_dir(&dir)
+        .args([
+            "Project.m1prj",
+            "--baseline",
+            "generated.m1cfg",
+            "--missing-only",
+            "--format",
+            "json",
+        ])
+        .output()
+        .unwrap();
+    assert!(missing.status.success(), "{missing:?}");
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&missing.stdout).unwrap(),
+        serde_json::json!([])
+    );
+}

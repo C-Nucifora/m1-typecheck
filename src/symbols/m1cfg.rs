@@ -25,6 +25,18 @@ pub fn augment(table: &mut SymbolTable, xml: &str) -> Result<(), XmlParseError> 
     Ok(())
 }
 
+/// Resolve a calibration name against the project before importing or
+/// exporting it. An unqualified name must identify at most one symbol.
+pub fn calibration_path(table: &SymbolTable, name: &str) -> Result<String, String> {
+    let rooted = m1_workspace::qualify_root(name);
+    if rooted != name && table.get(name).is_some() && table.get(&rooted).is_some() {
+        return Err(format!(
+            "ambiguous calibration path {name:?} matches both {name:?} and {rooted:?}"
+        ));
+    }
+    Ok(resolve_path(table, name).unwrap_or_else(|| rooted.into_owned()))
+}
+
 /// Load a project's calibration and record coverage using the same symbol
 /// keys as the type model. Resolve every entry before changing the table so
 /// duplicate and ambiguous paths cannot apply conflicting values.
@@ -46,13 +58,7 @@ pub(crate) fn load_calibration(
             .attribute("Name")
             .filter(|s| !s.split('.').any(|part| part.trim().is_empty()))
             .ok_or_else(|| format!("missing or blank Name on <{}>", node.tag_name().name()))?;
-        let rooted = m1_workspace::qualify_root(name);
-        if rooted != name && table.get(name).is_some() && table.get(&rooted).is_some() {
-            return Err(format!(
-                "ambiguous calibration path {name:?} matches both {name:?} and {rooted:?}"
-            ));
-        }
-        let path = resolve_path(table, name).unwrap_or_else(|| rooted.into_owned());
+        let path = calibration_path(table, name)?;
         if !node
             .parent_element()
             .is_some_and(|p| p.has_tag_name("Group") || p.has_tag_name("Configuration"))
