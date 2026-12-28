@@ -262,3 +262,53 @@ fn mixed_case_markers_and_files_keep_their_identity() {
             .ends_with("PROJECT.M1PRJ")
     );
 }
+
+#[test]
+fn environment_selects_the_same_scripts_as_an_explicit_project() {
+    let root = fixture("env_scope");
+    let cwd = root.join("revision");
+    fs::write(cwd.join("Bad.m1scr"), "true = 5;\n").unwrap();
+    let run = |files: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_m1-typecheck"))
+            .current_dir(&cwd)
+            .env("M1_PROJECT", "Project.m1prj")
+            .env_remove("M1_CONFIG")
+            .args(["--format", "json", "--select", "T008"])
+            .args(files)
+            .output()
+            .unwrap()
+    };
+    let report = json(&run(&[]), 1);
+    assert_eq!(report["summary"]["files"], 2);
+    assert_eq!(report["files"][0]["diagnostics"][0]["code"], "T008");
+    let subset = json(&run(&["scripts/Update.m1scr"]), 0);
+    assert_eq!(subset["summary"]["files"], 1);
+}
+
+#[test]
+fn mixed_case_calibration_beats_a_sibling_backup() {
+    let root = fixture("mixed_case_calibration");
+    let cwd = root.join("revision");
+    fs::write(
+        cwd.join("PARAMETERS.M1CFG"),
+        "<Configuration><Group/></Configuration>",
+    )
+    .unwrap();
+    fs::write(cwd.join("backup.m1cfg"), CFG).unwrap();
+    let report = json(
+        &run(
+            &cwd,
+            &[
+                "--whole-project",
+                "--format",
+                "json",
+                "--select",
+                "T041",
+                "--strict",
+            ],
+        ),
+        1,
+    );
+    assert_eq!(report["summary"]["files"], 1);
+    assert!(report.to_string().contains("T041"));
+}

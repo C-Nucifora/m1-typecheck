@@ -681,7 +681,7 @@ fn main() {
 
     // Positional inputs narrow only the per-file checks. The cross-script
     // passes always need the entire selected project.
-    let requested = if args.files.is_empty() && (args.project.is_some() || args.whole_project) {
+    let requested = if args.files.is_empty() && project_path.is_some() {
         &files.scripts
     } else {
         &args.files

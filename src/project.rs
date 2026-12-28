@@ -254,15 +254,37 @@ impl Project {
     pub fn discover_config(project_path: &Path) -> Option<PathBuf> {
         let project = project_path.canonicalize().ok()?;
         let root = project.parent()?;
-        let cfg = m1_workspace::find_config_file(root)?;
-        // m1-workspace v0.14.1 searches past enclosing projects. Remove the
-        // extra boundary check once its scoped discovery API is released.
-        if let Some(outer) = root.parent().and_then(Self::discover_path)
-            && outer.starts_with(cfg.parent()?)
-        {
-            return None;
+        // Compatibility with m1-workspace v0.14.1. Use find_config_file
+        // once mixed-case calibration and project boundaries are released.
+        for dir in root.ancestors() {
+            let mut candidates = Vec::new();
+            for entry in std::fs::read_dir(dir).ok()? {
+                let entry = entry.ok()?;
+                let name = entry.file_name();
+                let path = entry.path();
+                let marker = name.eq_ignore_ascii_case(m1_workspace::PROJECT_FILE);
+                let config = path
+                    .extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case(m1_workspace::CONFIG_EXT));
+                if !(config || marker) || !entry.file_type().ok()?.is_file() {
+                    continue;
+                }
+                if marker && dir != root {
+                    return None;
+                }
+                if config {
+                    candidates.push((
+                        name != "parameters.m1cfg",
+                        !name.eq_ignore_ascii_case("parameters.m1cfg"),
+                        path,
+                    ));
+                }
+            }
+            if let Some((_, _, path)) = candidates.into_iter().min() {
+                return Some(path);
+            }
         }
-        Some(cfg)
+        None
     }
 
     pub fn with_config(mut self, m1cfg_path: &Path) -> Result<Project, LoadError> {

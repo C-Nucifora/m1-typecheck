@@ -52,7 +52,7 @@ With positional files, the checker reports file diagnostics for those scripts
 and runs project audits over every script in their project. Use
 `--whole-project` without file arguments to check every script in the
 nearest project, or pass `--project PATH` alone to choose a project. The
-`M1_PROJECT` environment variable can also select the model. Loose scripts
+`M1_PROJECT` environment variable works like `--project`. Loose scripts
 still support projectless checks. Run separate invocations for scripts owned
 by different projects. A mixed batch exits with status 2.
 
