@@ -22,13 +22,19 @@ pub fn select_project(
     }
     let mut discovered = None;
     let mut loose = None;
+    let mut owners = HashMap::new();
     for file in files {
         // Leave missing inputs to the source reader so other files still
         // produce diagnostics and the invocation exits unsuccessfully.
         let Ok(path) = file.canonicalize() else {
             continue;
         };
-        let Some(owner) = path.parent().and_then(m1_workspace::find_project_file) else {
+        let Some(owner) = path.parent().and_then(|dir| {
+            owners
+                .entry(dir.to_path_buf())
+                .or_insert_with(|| m1_typecheck::Project::discover_path(dir))
+                .as_ref()
+        }) else {
             loose = Some(file);
             continue;
         };
@@ -48,7 +54,7 @@ pub fn select_project(
                 ));
             }
         } else {
-            discovered = Some(owner);
+            discovered = Some(owner.clone());
         }
     }
     if let (Some(project), Some(file)) = (&discovered, loose) {
@@ -60,7 +66,7 @@ pub fn select_project(
     }
     if whole_project && selected.is_none() {
         let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
-        return m1_workspace::find_project_file(&cwd)
+        return m1_typecheck::Project::discover_path(&cwd)
             .map(Some)
             .ok_or_else(|| "--whole-project needs a Project.m1prj or --project PATH".into());
     }
@@ -76,28 +82,31 @@ pub struct ProjectFiles {
 }
 
 pub fn discover_project_files(root: &Path) -> io::Result<ProjectFiles> {
-    fn at(path: &Path, error: io::Error) -> io::Error {
-        io::Error::new(error.kind(), format!("{}: {error}", path.display()))
-    }
     let mut files = ProjectFiles::default();
     let mut pending = vec![root.to_path_buf()];
     while let Some(dir) = pending.pop() {
-        for entry in std::fs::read_dir(&dir).map_err(|e| at(&dir, e))? {
-            let entry = entry.map_err(|e| at(&dir, e))?;
+        // Check the entire directory for a marker before accepting any file.
+        let entries = std::fs::read_dir(&dir)
+            .and_then(|entries| entries.collect::<io::Result<Vec<_>>>())
+            .map_err(|e| at_path(&dir, e))?;
+        if dir != root && nested_project(&entries)? {
+            continue;
+        }
+        for entry in entries {
+            if entry.file_name().eq_ignore_ascii_case(".git") {
+                continue;
+            }
             let path = entry.path();
-            let kind = entry.file_type().map_err(|e| at(&path, e))?;
+            let kind = entry.file_type().map_err(|e| at_path(&path, e))?;
             if kind.is_dir() {
-                let marker = path.join(PROJECT_FILE);
-                match marker.symlink_metadata() {
-                    Ok(meta) if meta.is_file() => continue,
-                    Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(at(&marker, e)),
-                    _ => pending.push(path),
-                }
-            } else if kind.is_file() {
-                match path.extension().and_then(|x| x.to_str()) {
-                    Some(SCRIPT_EXT) => files.scripts.push(path),
-                    Some(DBC_EXT) => files.dbcs.push(path),
-                    _ => {}
+                pending.push(path);
+            } else if kind.is_file()
+                && let Some(ext) = path.extension()
+            {
+                if ext.eq_ignore_ascii_case(SCRIPT_EXT) {
+                    files.scripts.push(path);
+                } else if ext.eq_ignore_ascii_case(DBC_EXT) {
+                    files.dbcs.push(path);
                 }
             }
         }
@@ -105,6 +114,24 @@ pub fn discover_project_files(root: &Path) -> io::Result<ProjectFiles> {
     files.scripts.sort();
     files.dbcs.sort();
     Ok(files)
+}
+
+fn at_path(path: &Path, error: io::Error) -> io::Error {
+    io::Error::new(error.kind(), format!("{}: {error}", path.display()))
+}
+
+fn nested_project(entries: &[std::fs::DirEntry]) -> io::Result<bool> {
+    for entry in entries {
+        if entry.file_name().eq_ignore_ascii_case(PROJECT_FILE)
+            && entry
+                .file_type()
+                .map_err(|e| at_path(&entry.path(), e))?
+                .is_file()
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 #[derive(Default)]

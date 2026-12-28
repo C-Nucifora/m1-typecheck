@@ -216,6 +216,39 @@ impl Project {
         })
     }
 
+    /// Find the nearest regular project marker and retain its actual spelling.
+    /// Delegate to m1_workspace::find_project_file once its case-insensitive
+    /// discovery is released.
+    pub fn discover_path(start: &Path) -> Option<PathBuf> {
+        let start = std::env::current_dir()
+            .ok()?
+            .join(start)
+            .canonicalize()
+            .ok()?;
+        for dir in start.ancestors() {
+            let mut marker = None;
+            for entry in std::fs::read_dir(dir).ok()? {
+                let entry = entry.ok()?;
+                let name = entry.file_name();
+                if name.eq_ignore_ascii_case(m1_workspace::PROJECT_FILE)
+                    && entry.file_type().ok()?.is_file()
+                {
+                    let path = entry.path();
+                    if name == m1_workspace::PROJECT_FILE {
+                        return Some(path);
+                    }
+                    if marker.as_ref().is_none_or(|best| &path < best) {
+                        marker = Some(path);
+                    }
+                }
+            }
+            if marker.is_some() {
+                return marker;
+            }
+        }
+        None
+    }
+
     /// Find a calibration beside a project or in a shared ancestor. Stop
     /// before the next enclosing project, which owns its own calibration.
     pub fn discover_config(project_path: &Path) -> Option<PathBuf> {
@@ -224,7 +257,7 @@ impl Project {
         let cfg = m1_workspace::find_config_file(root)?;
         // m1-workspace v0.14.1 searches past enclosing projects. Remove the
         // extra boundary check once its scoped discovery API is released.
-        if let Some(outer) = root.parent().and_then(m1_workspace::find_project_file)
+        if let Some(outer) = root.parent().and_then(Self::discover_path)
             && outer.starts_with(cfg.parent()?)
         {
             return None;

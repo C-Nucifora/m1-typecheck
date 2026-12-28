@@ -56,7 +56,8 @@ nearest project, or pass `--project PATH` alone to choose a project. The
 still support projectless checks. Run separate invocations for scripts owned
 by different projects. A mixed batch exits with status 2.
 
-Discovery skips symlinks and directories containing another `Project.m1prj`.
+Discovery ignores ASCII case in project markers and file extensions.
+It skips symlinks, `.git` and directories containing another `Project.m1prj`.
 This keeps archived scripts and CAN databases out of the analysis.
 A project can inherit `parameters.m1cfg` from a shared ancestor up to the
 next enclosing project. Use `--config PATH` or `M1_CONFIG` to override it.

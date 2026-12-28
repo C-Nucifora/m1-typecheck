@@ -228,3 +228,37 @@ fn standalone_and_missing_inputs_keep_their_diagnostics() {
     let report = json(&result, 0);
     assert_eq!(report["files"][0]["path"], "Loose.m1scr");
 }
+
+#[test]
+fn mixed_case_markers_and_files_keep_their_identity() {
+    let root = fixture("mixed_case");
+    let revision = root.join("revision");
+    let child = revision.join("child");
+    fs::create_dir_all(&child).unwrap();
+    fs::write(child.join("PROJECT.M1PRJ"), PROJECT).unwrap();
+    fs::write(child.join("Broken.m1scr"), "local = ;\n").unwrap();
+    fs::write(revision.join("Extra.M1SCR"), "Out = 1;\n").unwrap();
+    fs::write(revision.join("Bus.M1DBC"), "<broken").unwrap();
+    fs::create_dir_all(revision.join(".GIT")).unwrap();
+    fs::write(revision.join(".GIT/Broken.m1scr"), "local = ;\n").unwrap();
+    let result = run(
+        &revision,
+        &["--whole-project", "--format", "json", "--select", "T041"],
+    );
+    let report = json(&result, 0);
+    assert_eq!(report["summary"]["files"], 2);
+    assert!(
+        report["files"][0]["path"]
+            .as_str()
+            .unwrap()
+            .ends_with("Extra.M1SCR")
+    );
+    assert!(String::from_utf8_lossy(&result.stderr).contains("Bus.M1DBC"));
+    let nested = json(&run(&child, &["--format", "json", "Broken.m1scr"]), 1);
+    assert!(
+        nested["project_path"]
+            .as_str()
+            .unwrap()
+            .ends_with("PROJECT.M1PRJ")
+    );
+}
