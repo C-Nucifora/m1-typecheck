@@ -14,8 +14,7 @@ use clap::{Parser, ValueEnum};
 use m1_typecheck::Project;
 use m1_typecheck::symbols::{Symbol, SymbolKind};
 use m1_typecheck::types::ValueType;
-use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::ExitCode;
 
 #[derive(Parser)]
@@ -104,22 +103,12 @@ fn run(cli: &Cli) -> Result<String, String> {
         project = project.with_config(cfg).map_err(|e| e.to_string())?;
     }
 
-    // For --missing-only, the names already present in the baseline.
-    let baseline_names = match (cli.missing_only, &cli.baseline) {
-        (true, Some(cfg)) => Some(read_param_names(cfg)?),
-        _ => None,
-    };
-
     let mut entries: Vec<ParamEntry> = project
         .symbols()
         .iter()
         .filter(|s| s.kind == SymbolKind::Parameter)
+        .filter(|s| !cli.missing_only || !project.has_calibration_entry(&s.path))
         .map(entry_for)
-        .filter(|e| {
-            baseline_names
-                .as_ref()
-                .is_none_or(|present| !present.contains(&e.name))
-        })
         .collect();
     // Stable, diff-friendly ordering.
     entries.sort_by(|a, b| a.name.cmp(&b.name));
@@ -179,20 +168,6 @@ fn cfg_type_from_value(vt: ValueType) -> Option<&'static str> {
         ValueType::Enum(_) => Some("enum"),
         ValueType::String | ValueType::Unknown => None,
     }
-}
-
-/// Parameter names declared in an existing `.m1cfg` (as written there — unprefixed).
-fn read_param_names(cfg: &Path) -> Result<BTreeSet<String>, String> {
-    let xml =
-        m1_workspace::read_motec_xml(cfg).map_err(|e| format!("reading {}: {e}", cfg.display()))?;
-    let doc = roxmltree::Document::parse(&xml)
-        .map_err(|e| format!("invalid .m1cfg XML in {}: {e}", cfg.display()))?;
-    Ok(doc
-        .descendants()
-        .filter(|n| n.has_tag_name("Parameter"))
-        .filter_map(|n| n.attribute("Name"))
-        .map(str::to_string)
-        .collect())
 }
 
 fn to_cfg(entries: &[ParamEntry]) -> String {

@@ -218,17 +218,17 @@ impl Project {
 
     pub fn with_config(mut self, m1cfg_path: &Path) -> Result<Project, LoadError> {
         let xml = m1_workspace::read_motec_xml(m1cfg_path).map_err(LoadError::Io)?;
-        m1cfg::augment(&mut self.table, &xml).map_err(|e| LoadError::Parse(e.to_string()))?;
-        // Record which parameters the cfg declares (qualified to symbol keys) so
-        // `missing_cfg_parameters` can flag project parameters absent from it.
-        let names = m1cfg::parameter_names(&xml).map_err(|e| LoadError::Parse(e.to_string()))?;
-        self.cfg_params = Some(
-            names
-                .iter()
-                .map(|n| m1_workspace::qualify_root(n).into_owned())
-                .collect(),
-        );
+        self.cfg_params =
+            Some(m1cfg::load_calibration(&mut self.table, &xml).map_err(LoadError::Parse)?);
         Ok(self)
+    }
+
+    /// Whether the loaded calibration declares this parameter. Pass the exact
+    /// project symbol path, including its namespace.
+    pub fn has_calibration_entry(&self, path: &str) -> bool {
+        self.cfg_params
+            .as_ref()
+            .is_some_and(|names| names.contains(path))
     }
 
     /// Project-level audit (T041): every `BuiltIn.Parameter` declared in the

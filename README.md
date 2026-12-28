@@ -116,8 +116,14 @@ workspace `m1-tools.toml` (see the
 
 A second binary that reuses the symbol model to export the parameter list a
 project expects as `.m1cfg` XML, JSON, or CSV — to seed a new calibration
-file, diff for drift, or (with `--missing-only`) gate CI on calibration
-coverage.
+file, or inspect coverage with `--baseline parameters.m1cfg --missing-only`.
+The export and T041 compare the same resolved project paths. Both accept
+`Gain` and `Root.Gain` for a parameter declared as `Root.Gain`. A matching
+path in another namespace stays intact. A baseline with duplicate paths
+or a name matching two project components fails before any output is written.
+A successful export can contain missing parameters. Use
+`m1-typecheck --project Project.m1prj --select T041 --strict` to fail CI
+when coverage is incomplete.
 
 ## Development
 
