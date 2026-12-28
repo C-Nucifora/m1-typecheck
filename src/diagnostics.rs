@@ -9,6 +9,8 @@ pub enum TypeCode {
     T004, // signed-unsigned-comparison
     T005, // modulo-on-float (the `%` operator is integer-only; manual p.35)
     T006, // bitwise-on-float (the `& | ^ ~ << >>` operators are integer-only; manual p.37)
+    T007, // nonnumeric-arithmetic
+    T008, // invalid-assignment-target
     T010, // invalid-component-parent (project audit; child class under a disallowed parent class)
     T020, // enum-non-member
     T021, // enum-numeric-comparison
@@ -76,6 +78,8 @@ impl TypeCode {
             TypeCode::T004 => "T004",
             TypeCode::T005 => "T005",
             TypeCode::T006 => "T006",
+            TypeCode::T007 => "T007",
+            TypeCode::T008 => "T008",
             TypeCode::T010 => "T010",
             TypeCode::T020 => "T020",
             TypeCode::T021 => "T021",
@@ -147,6 +151,8 @@ impl TypeCode {
             TypeCode::T004 => "signed-unsigned-comparison",
             TypeCode::T005 => "modulo-on-float",
             TypeCode::T006 => "bitwise-on-float",
+            TypeCode::T007 => "nonnumeric-arithmetic",
+            TypeCode::T008 => "invalid-assignment-target",
             TypeCode::T010 => "invalid-component-parent",
             TypeCode::T020 => "enum-non-member",
             TypeCode::T021 => "enum-numeric-comparison",
@@ -213,11 +219,11 @@ impl TypeCode {
     pub fn all_codes() -> &'static [TypeCode] {
         use TypeCode::*;
         &[
-            T001, T002, T003, T004, T005, T006, T010, T020, T021, T030, T031, T040, T041, T042,
-            T050, T060, T061, T062, T063, T064, T065, T070, T071, T080, T081, T082, T083, T084,
-            T085, T086, T087, T088, T089, T090, T091, T092, T093, T094, T095, T096, T097, T098,
-            T099, T100, T101, T102, T103, T104, T105, T106, T107, T108, T109, T110, T111, T112,
-            T113, T114, T115, T116, T117, T118,
+            T001, T002, T003, T004, T005, T006, T007, T008, T010, T020, T021, T030, T031, T040,
+            T041, T042, T050, T060, T061, T062, T063, T064, T065, T070, T071, T080, T081, T082,
+            T083, T084, T085, T086, T087, T088, T089, T090, T091, T092, T093, T094, T095, T096,
+            T097, T098, T099, T100, T101, T102, T103, T104, T105, T106, T107, T108, T109, T110,
+            T111, T112, T113, T114, T115, T116, T117, T118,
         ]
     }
 }
@@ -370,6 +376,6 @@ mod tests {
             );
         }
         // Catalogue size tracks the enum (bump both together).
-        assert_eq!(codes.len(), 62);
+        assert_eq!(codes.len(), 64);
     }
 }
