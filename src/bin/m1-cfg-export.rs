@@ -94,11 +94,10 @@ fn run(cli: &Cli) -> Result<String, String> {
     // Type-enrichment source: explicit --baseline, else an auto-discovered sibling
     // .m1cfg. Enum-valued parameters carry no Type in the .m1prj, so without a cfg
     // their cells stay unresolved.
-    let enrich = cli.baseline.clone().or_else(|| {
-        cli.project
-            .parent()
-            .and_then(m1_workspace::find_config_file)
-    });
+    let enrich = cli
+        .baseline
+        .clone()
+        .or_else(|| Project::discover_config(&cli.project));
     if let Some(cfg) = &enrich {
         project = project.with_config(cfg).map_err(|e| e.to_string())?;
     }

@@ -1,3 +1,4 @@
+mod discovery;
 mod output;
 
 use clap::{Parser, ValueEnum};
@@ -12,27 +13,6 @@ use output::{JsonFile, json_str, related_path_and_line, render_json, render_sari
 use std::path::{Path, PathBuf};
 use std::process;
 
-/// Every `.m1scr` under the project's revision directory (the folder containing
-/// `Project.m1prj`), as `(file_name, source)` — the COMPLETE script set the
-/// project-wide cross-script passes (T088/T089/T093/T094, taint solve, return-type
-/// inference) need to be sound regardless of which files were passed on the command
-/// line. Discovery goes through the shared hardened walk
-/// ([`m1_workspace::find_scripts`]: symlink-skip, depth cap, sorted — #190).
-/// Rooted at the open revision dir, so sibling backup revisions are not included.
-fn gather_project_scripts(project_path: &Path) -> Vec<(String, String)> {
-    let Some(root) = project_path.parent() else {
-        return Vec::new();
-    };
-    m1_workspace::find_scripts(root)
-        .iter()
-        .filter_map(|f| {
-            let name = f.file_name()?.to_str()?.to_string();
-            let src = m1_workspace::read_text(f).ok()?;
-            Some((name, src))
-        })
-        .collect()
-}
-
 #[derive(Parser, Debug)]
 #[command(
     name = "m1-typecheck",
@@ -42,7 +22,10 @@ fn gather_project_scripts(project_path: &Path) -> Vec<(String, String)> {
 struct Args {
     /// Scripts to check
     files: Vec<PathBuf>,
-    /// Project.m1prj (defaults to nearest upward, or $M1_PROJECT)
+    /// Check every script in the selected project, or the nearest project above the current directory.
+    #[arg(long, conflicts_with = "files")]
+    whole_project: bool,
+    /// Project.m1prj (defaults to $M1_PROJECT or nearest upward). Checks every script when no files are given.
     #[arg(long)]
     project: Option<PathBuf>,
     /// Directories containing the exact selected .m1mod files (repeatable).
@@ -102,7 +85,7 @@ struct Args {
     /// Explain a channel's project-wide invalid-value (NaN/Inf) status: print
     /// the solved cross-script taint and its backward provenance chain, then
     /// exit. Accepts the canonical `Root.`-qualified or the bare channel path;
-    /// pass every project script as FILES so the solve sees the whole graph.
+    /// the solve includes all scripts owned by the project.
     #[arg(long, value_name = "CHANNEL")]
     explain: Option<String>,
     /// Treat any finding as a failure: exit 1 if the run produces any diagnostic,
@@ -322,6 +305,7 @@ struct JsonBuf {
 fn load_project(
     project_path: Option<&PathBuf>,
     config_path: Option<&PathBuf>,
+    dbcs: &[PathBuf],
     module_dirs: &[PathBuf],
     build_version: Option<BuildVersion>,
 ) -> (Option<Project>, bool) {
@@ -340,16 +324,16 @@ fn load_project(
                 // Auto-load `.m1dbc` files under the project directory so CAN signals
                 // resolve and the T042 range check applies. Sorted for stable output.
                 if let Some(root) = path.parent() {
-                    for dbc in m1_workspace::find_dbc_files(root) {
+                    for dbc in dbcs {
                         dbc_found = true;
                         let rel = dbc
                             .strip_prefix(root)
-                            .unwrap_or(&dbc)
+                            .unwrap_or(dbc)
                             .to_string_lossy()
                             .into_owned();
                         // A malformed/unreadable DBC must not blank the whole model:
                         // warn and skip just that file, keeping every other symbol.
-                        if let Err(e) = p.augment_dbc(&dbc, &rel) {
+                        if let Err(e) = p.augment_dbc(dbc, &rel) {
                             eprintln!("m1-typecheck: dbc {} skipped: {e}", dbc.display());
                         }
                     }
@@ -613,32 +597,9 @@ fn explain_channel(project: Option<&Project>, taints: &ChannelTaints, channel: &
     }
 }
 
-fn find_project(args: &Args) -> Option<PathBuf> {
-    if let Some(p) = &args.project {
-        return Some(p.clone());
-    }
-    if let Some(p) = std::env::var_os("M1_PROJECT") {
-        return Some(PathBuf::from(p));
-    }
-    let start = args.files.first()?;
-    m1_workspace::find_project_file(start.parent()?)
-}
-
-/// Locate the `parameters.m1cfg` that augments parameter symbols with concrete
-/// value types and units. Explicit `--config` (or `$M1_CONFIG`) wins; otherwise
-/// auto-discover the first `*.m1cfg` by walking UP from the project file's parent
-/// directory through its ancestors (nearest wins), stopping at the filesystem
-/// root — mirroring `find_project`. Real projects keep `parameters.m1cfg` at the
-/// repository root while `Project.m1prj` is nested several directories deeper, so
-/// a sibling-only search would miss it.
-fn find_config(args: &Args, project_path: Option<&PathBuf>) -> Option<PathBuf> {
-    if let Some(p) = &args.config {
-        return Some(p.clone());
-    }
-    if let Some(p) = std::env::var_os("M1_CONFIG") {
-        return Some(PathBuf::from(p));
-    }
-    m1_workspace::find_config_file(project_path?.parent()?)
+fn input_error(error: impl std::fmt::Display) -> ! {
+    eprintln!("m1-typecheck: {error}");
+    process::exit(2);
 }
 
 fn main() {
@@ -669,8 +630,24 @@ fn main() {
     }
 
     // Locate the project and its augmenting config.
-    let project_path = find_project(&args);
-    let config_path = find_config(&args, project_path.as_ref());
+    let explicit = args
+        .project
+        .clone()
+        .or_else(|| std::env::var_os("M1_PROJECT").map(PathBuf::from));
+    let project_path = discovery::select_project(&args.files, explicit, args.whole_project)
+        .unwrap_or_else(|e| input_error(e));
+    let config_path = args
+        .config
+        .clone()
+        .or_else(|| std::env::var_os("M1_CONFIG").map(PathBuf::from))
+        .or_else(|| project_path.as_deref().and_then(Project::discover_config));
+    let files = project_path
+        .as_deref()
+        .and_then(Path::parent)
+        .map(discovery::discover_project_files)
+        .transpose()
+        .unwrap_or_else(|e| input_error(e))
+        .unwrap_or_default();
 
     // Cross-source T-code filter: nearest `m1-tools.toml` `[diagnostics]` overlaid
     // by explicit --select/--ignore (the LSP applies the same `[diagnostics]`
@@ -696,65 +673,30 @@ fn main() {
     let (mut project, dbc_loaded) = load_project(
         project_path.as_ref(),
         config_path.as_ref(),
+        &files.dbcs,
         &args.module_dirs,
         args.m1_build_version,
     );
     let cfg_loaded = config_path.is_some();
 
-    // Read requested sources tolerantly once. MoTeC `.m1scr` files may carry
-    // Windows-1252 bytes, which the shared decoder handles. Unreadable requested
-    // files fail the run; unreadable background project files remain skipped by
-    // `gather_project_scripts`, matching the previous CLI behavior.
-    let mut had_unreadable = false;
-    let source_files: Vec<(PathBuf, String)> = args
-        .files
-        .iter()
-        .filter_map(|path| match m1_workspace::read_text(path) {
-            Ok(source) => Some((path.clone(), source)),
-            Err(error) => {
-                eprintln!("m1-typecheck: {}: {error}", path.display());
-                had_unreadable = true;
-                None
-            }
-        })
-        .collect();
-    let scripts: Vec<(String, String)> = source_files
-        .iter()
-        .filter_map(|(path, source)| {
-            Some((path.file_name()?.to_str()?.to_string(), source.clone()))
-        })
-        .collect();
-
-    // The project-wide cross-script passes (return-type inference, invalid-value
-    // solve, scheduling T088/T089, usage T093/T094) are only sound over the WHOLE
-    // project's scripts: a channel written by a script the user didn't pass on the
-    // command line would otherwise look never-assigned (a false positive). So for
-    // those passes use every `.m1scr` under the project's revision directory, not
-    // just the files in `args.files`. Per-file diagnostics still use `args.files`.
-    // Falls back to the command-line files when there is no project (or none found).
-    let all_scripts: Vec<(String, String)> = match project_path.as_ref() {
-        Some(p) => {
-            let walked = gather_project_scripts(p);
-            if walked.is_empty() {
-                scripts.clone()
-            } else {
-                walked
-            }
-        }
-        None => scripts.clone(),
+    // Positional inputs narrow only the per-file checks. The cross-script
+    // passes always need the entire selected project.
+    let requested = if args.files.is_empty() && (args.project.is_some() || args.whole_project) {
+        &files.scripts
+    } else {
+        &args.files
     };
-
-    // Parse every project script exactly once and share the CSTs across all the
-    // project-wide passes below (return-type inference, the cross-script solve,
-    // and the scheduling/usage checks). Previously each pass reparsed every
-    // source independently — 5+ parses per script per run (#192).
-    let parsed_scripts = m1_typecheck::parsed::parse_all(&all_scripts);
+    let scripts = discovery::Scripts::load(&files.scripts, requested);
+    let query = args.completeness || args.explain.is_some() || args.explain_units.is_some();
+    if query && scripts.unreadable {
+        // Reporting coverage or provenance from a partial graph is misleading.
+        process::exit(1);
+    }
+    let parsed_scripts = m1_typecheck::parsed::parse_all(&scripts.all);
 
     // Query modes need the inferred model before they return. Normal checking
     // performs this preparation inside the shared project pipeline below.
-    if (args.completeness || args.explain.is_some() || args.explain_units.is_some())
-        && let Some(project) = project.as_mut()
-    {
+    if query && let Some(project) = project.as_mut() {
         project.infer_return_types(&parsed_scripts);
     }
 
@@ -801,9 +743,10 @@ fn main() {
 
     // One reusable entry point owns the complete pass list and applies the same
     // resolved diagnostics policy to source and project findings.
-    let source_inputs: Vec<SourceInput<'_>> = source_files
+    let source_inputs: Vec<SourceInput<'_>> = scripts
+        .requested
         .iter()
-        .map(|(path, source)| SourceInput::at_path(path, source))
+        .map(|(path, index)| SourceInput::at_path(path, &scripts.all[*index].1))
         .collect();
     let result = m1_typecheck::project_check::check(
         project.as_mut(),
@@ -832,7 +775,7 @@ fn main() {
     // Emit the buffered JSON document (no-op in human mode).
     emit_output(project_path.as_ref(), args.format, &json_buf);
 
-    if had_unreadable || source_had_error || project_had_error {
+    if scripts.unreadable || source_had_error || project_had_error {
         process::exit(1);
     }
 }

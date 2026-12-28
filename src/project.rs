@@ -216,6 +216,22 @@ impl Project {
         })
     }
 
+    /// Find a calibration beside a project or in a shared ancestor. Stop
+    /// before the next enclosing project, which owns its own calibration.
+    pub fn discover_config(project_path: &Path) -> Option<PathBuf> {
+        let project = project_path.canonicalize().ok()?;
+        let root = project.parent()?;
+        let cfg = m1_workspace::find_config_file(root)?;
+        // m1-workspace v0.14.1 searches past enclosing projects. Remove the
+        // extra boundary check once its scoped discovery API is released.
+        if let Some(outer) = root.parent().and_then(m1_workspace::find_project_file)
+            && outer.starts_with(cfg.parent()?)
+        {
+            return None;
+        }
+        Some(cfg)
+    }
+
     pub fn with_config(mut self, m1cfg_path: &Path) -> Result<Project, LoadError> {
         let xml = m1_workspace::read_motec_xml(m1cfg_path).map_err(LoadError::Io)?;
         self.cfg_params =
