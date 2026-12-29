@@ -29,6 +29,7 @@ pub fn is_expr(k: Kind) -> bool {
     matches!(
         k,
         Kind::Identifier
+            | Kind::Interpolation
             | Kind::MemberExpression
             | Kind::CallExpression
             | Kind::UnaryExpression
@@ -44,6 +45,22 @@ pub fn is_expr(k: Kind) -> bool {
 pub fn type_of(node: Node, scope: &Scope) -> ValueType {
     match node.kind() {
         Kind::Number => type_of_number_literal(node.text()),
+        Kind::Interpolation => {
+            // Only an actual enclosing expand counter is known to be an integer.
+            let name = node
+                .text()
+                .strip_prefix("$(")
+                .and_then(|s| s.strip_suffix(')'))
+                .map(str::trim);
+            if crate::expand::enclosing_expand_bindings(&node)
+                .iter()
+                .any(|(var, _, _)| Some(var.as_str()) == name)
+            {
+                ValueType::Integer
+            } else {
+                ValueType::Unknown
+            }
+        }
         Kind::Boolean => ValueType::Boolean,
         Kind::String => ValueType::String,
         Kind::ParenthesizedExpression => child_expr(node)

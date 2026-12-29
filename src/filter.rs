@@ -83,8 +83,12 @@ impl DiagFilter {
                 .collect()
         };
         let mut f = DiagFilter::default();
+        // Some callers supply the empty parent of a bare script filename.
+        // Walk actual ancestors, including those above the working directory.
         if let Some(s) = start
-            && let Some(tc) = m1_workspace::config::M1ToolsConfig::discover(s)
+            && let Ok(dir) = std::env::current_dir().map(|cwd| cwd.join(s))
+            && let Some(tc) =
+                m1_workspace::config::M1ToolsConfig::discover(&dir.canonicalize().unwrap_or(dir))
         {
             if let Some(ig) = tc.diagnostics.ignore {
                 f.ignore = ig.into_iter().collect();

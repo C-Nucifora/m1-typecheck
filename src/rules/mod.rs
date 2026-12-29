@@ -5,6 +5,7 @@ use crate::resolve::Scope;
 use m1_core::Node;
 use std::path::Path;
 
+mod expression_domains;
 pub mod t001_unresolved;
 pub mod t002_float_eq;
 pub mod t003_int_float_mix;
@@ -98,6 +99,7 @@ impl Default for Registry {
                 Box::new(t004_signed_unsigned_cmp::Rule),
                 Box::new(t005_modulo_on_float::Rule),
                 Box::new(t006_bitwise_on_float::Rule),
+                Box::new(expression_domains::Rule),
                 Box::new(t020_enum_member::Rule),
                 Box::new(t021_enum_numeric_cmp::Rule),
                 Box::new(t030_assign_mismatch::Rule),
@@ -146,6 +148,28 @@ fn collect_local_declarations(
     group: Option<&str>,
     include_nested_expands: bool,
 ) {
+    // Keep a forward reference or self-reference from falling through to
+    // a project component that happens to have the same name.
+    let declared = if project.is_some() {
+        n.descendants()
+            .filter(|node| node.kind() == m1_core::Kind::LocalDeclaration)
+            .filter_map(|node| node.child_by_field(m1_core::Field::Name))
+            .map(|name| name.text())
+            .collect()
+    } else {
+        Default::default()
+    };
+    collect_local_types(n, locals, project, group, include_nested_expands, &declared);
+}
+
+fn collect_local_types(
+    n: Node,
+    locals: &mut std::collections::HashMap<String, crate::types::ValueType>,
+    project: Option<&Project>,
+    group: Option<&str>,
+    include_nested_expands: bool,
+    local_names: &std::collections::HashSet<&str>,
+) {
     use crate::types::ValueType;
     use m1_core::Field;
     // `expand (VAR = start to end) { … }` introduces a compile-time loop
@@ -174,15 +198,9 @@ fn collect_local_declarations(
         // kind-exclusion heuristic, which dropped Identifier initialisers
         // (`local b = a;`) and so left every derived local Unknown.
         let t = declared.unwrap_or_else(|| match n.child_by_field(Field::Value) {
-            // A *call* initializer is typed with the project in scope so a
-            // user-function call resolves to its inferred return type (#110);
-            // built-in calls already resolve project-lessly (intrinsics) so
-            // this only adds user-function returns — it does NOT type
-            // channel-read locals (`local x = Some Channel;` stays Unknown,
-            // which is the separate concern of project-aware local typing).
-            // Everything else stays project-less, typed only against the
-            // locals declared so far (declaration-order threading), so a
-            // backward reference resolves while `local x = x;` stays Unknown.
+            // Resolve calls against the project and other expressions
+            // against preceding locals. Direct project reads are checked
+            // separately below to exclude shadowed and inferred symbols.
             Some(init) => {
                 let (g, p) = if init.kind() == m1_core::Kind::CallExpression {
                     (group, project)
@@ -201,6 +219,13 @@ fn collect_local_declarations(
             }
             None => ValueType::Unknown,
         });
+        let t = if t == ValueType::Unknown
+            && let (Some(project), Some(init)) = (project, n.child_by_field(Field::Value))
+        {
+            project_read_type(init, project, group, locals, local_names).unwrap_or(t)
+        } else {
+            t
+        };
         if !include_nested_expands
             && name.contains("$(")
             && let Some(concrete) = crate::expand::fixed_local_name(name_node)
@@ -211,9 +236,84 @@ fn collect_local_declarations(
     }
     for c in n.children() {
         if include_nested_expands || c.kind() != m1_core::Kind::ExpandStatement {
-            collect_local_declarations(c, locals, project, group, include_nested_expands);
+            collect_local_types(
+                c,
+                locals,
+                project,
+                group,
+                include_nested_expands,
+                local_names,
+            );
         }
     }
+}
+
+/// Propagate only primitive reads backed by declared storage or a
+/// calibration cell. Component class defaults do not establish a type.
+fn project_read_type(
+    mut init: Node,
+    project: &Project,
+    group: Option<&str>,
+    locals: &std::collections::HashMap<String, crate::types::ValueType>,
+    local_names: &std::collections::HashSet<&str>,
+) -> Option<crate::types::ValueType> {
+    use crate::resolve::{Resolution, resolve};
+    use crate::symbols::SymbolKind;
+    use crate::types::primitive_type;
+    use m1_core::Kind;
+
+    while init.kind() == Kind::ParenthesizedExpression {
+        init = init
+            .named_child_nodes()
+            .find(|child| crate::typer::is_expr(child.kind()))?;
+    }
+    if !matches!(init.kind(), Kind::Identifier | Kind::MemberExpression) {
+        return None;
+    }
+    let path = init.text();
+    let head = path.split('.').next()?;
+    let table = project.symbols();
+    let scope = Scope {
+        locals: Default::default(),
+        group: group.map(str::to_owned),
+        project: Some(project),
+        fn_symbol: None,
+    };
+    let Resolution::Symbol(sym) = resolve(path, &scope) else {
+        return None;
+    };
+    if !matches!(
+        sym.kind,
+        SymbolKind::Channel | SymbolKind::Parameter | SymbolKind::Constant
+    ) || !sym.value_type.is_known()
+        || sym.value_type.is_enum()
+        || (sym.declared_type.as_deref().and_then(primitive_type) != Some(sym.value_type)
+            && !project.has_calibration_entry(&sym.path))
+    {
+        return None;
+    }
+    if !matches!(head, "Root" | "This" | "Parent") {
+        if locals.contains_key(head)
+            || local_names.contains(head)
+            || table.enum_by_name(head).is_some()
+        {
+            return None;
+        }
+        // Ignore an unanchored read if another component in the lookup
+        // chain has the same spelling.
+        let mut prefix = group;
+        let other = |candidate: &str| table.get(candidate).is_some_and(|s| s.path != sym.path);
+        if other(path) || other(&format!("Root.{path}")) {
+            return None;
+        }
+        while let Some(parent) = prefix {
+            if other(&format!("{parent}.{path}")) {
+                return None;
+            }
+            prefix = parent.rsplit_once('.').map(|(parent, _)| parent);
+        }
+    }
+    Some(sym.value_type)
 }
 
 /// Check one script. `script_path` (file name) anchors group-relative resolution.

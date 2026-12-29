@@ -37,6 +37,8 @@ cargo install --git https://github.com/C-Nucifora/m1-typecheck.git --tag <latest
 ## Usage
 
 ```sh
+m1-typecheck --whole-project                    # nearest project above this directory
+m1-typecheck --project Project.m1prj            # every script owned by this project
 m1-typecheck Scripts/*.m1scr                     # project + cfg auto-discovered
 m1-typecheck --audit-names Scripts/*.m1scr       # opt-in project naming audit
 m1-typecheck --format sarif Scripts/*.m1scr      # SARIF for GitHub code scanning
@@ -46,12 +48,23 @@ m1-typecheck --modules-dir ../Modules Scripts/*.m1scr # selected-module search d
 m1-typecheck --rules                             # the full T-code catalogue
 ```
 
-The nearest `Project.m1prj` and `parameters.m1cfg` are discovered
-automatically from the input files (`.m1dbc` CAN definitions too), so a real
-project gets full type-aware checking with no flags. Pass the whole project's
-scripts in one run — cross-script analyses solve over every file they're
-given. Output formats: human, JSON, SARIF. Exit code is non-zero on any
-error-severity finding, so the CLI is directly usable as a CI gate.
+With positional files, the checker reports file diagnostics for those scripts
+and runs project audits over every script in their project. Use
+`--whole-project` without file arguments to check every script in the
+nearest project, or pass `--project PATH` alone to choose a project. The
+`M1_PROJECT` environment variable works like `--project`. You can pass a
+standalone script with `--project` to check it against the selected model.
+Only the project's own scripts contribute to inference, audits and coverage.
+Standalone scripts also support projectless checks. Run separate invocations
+for scripts owned by different projects. A mixed batch exits with status 2.
+
+Discovery ignores ASCII case in project markers and file extensions.
+It skips symlinks, `.git` and directories containing another `Project.m1prj`.
+This keeps archived scripts and CAN databases out of the analysis.
+A project can inherit `parameters.m1cfg` from a shared ancestor up to the
+next enclosing project. Use `--config PATH` or `M1_CONFIG` to override it.
+The checker reports findings in human, JSON or SARIF format and returns
+a nonzero exit status for errors.
 
 Selected module metadata is discovered from the project and standard module
 directories. Repeat `--modules-dir PATH` to add search directories. Native
@@ -116,8 +129,16 @@ workspace `m1-tools.toml` (see the
 
 A second binary that reuses the symbol model to export the parameter list a
 project expects as `.m1cfg` XML, JSON, or CSV — to seed a new calibration
-file, diff for drift, or (with `--missing-only`) gate CI on calibration
-coverage.
+file, or inspect coverage with `--baseline parameters.m1cfg --missing-only`.
+The export and T041 compare the same resolved project paths. Both accept
+`Gain` and `Root.Gain` for a parameter declared as `Root.Gain`. A matching
+path in another namespace stays intact. A baseline with duplicate paths
+or a name matching two project components fails before any output is written.
+Full inventories and XML exports also reject names that would become
+ambiguous after removing the implicit `Root.` prefix.
+A successful export can contain missing parameters. Use
+`m1-typecheck --project Project.m1prj --select T041 --strict` to fail CI
+when coverage is incomplete.
 
 ## Development
 

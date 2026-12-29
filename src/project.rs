@@ -216,19 +216,90 @@ impl Project {
         })
     }
 
+    /// Find the nearest regular project marker and retain its actual spelling.
+    /// Delegate to m1_workspace::find_project_file once its case-insensitive
+    /// discovery is released.
+    pub fn discover_path(start: &Path) -> Option<PathBuf> {
+        let start = std::env::current_dir()
+            .ok()?
+            .join(start)
+            .canonicalize()
+            .ok()?;
+        for dir in start.ancestors() {
+            let mut marker = None;
+            for entry in std::fs::read_dir(dir).ok()? {
+                let entry = entry.ok()?;
+                let name = entry.file_name();
+                if name.eq_ignore_ascii_case(m1_workspace::PROJECT_FILE)
+                    && entry.file_type().ok()?.is_file()
+                {
+                    let path = entry.path();
+                    if name == m1_workspace::PROJECT_FILE {
+                        return Some(path);
+                    }
+                    if marker.as_ref().is_none_or(|best| &path < best) {
+                        marker = Some(path);
+                    }
+                }
+            }
+            if marker.is_some() {
+                return marker;
+            }
+        }
+        None
+    }
+
+    /// Find a calibration beside a project or in a shared ancestor. Stop
+    /// before the next enclosing project, which owns its own calibration.
+    pub fn discover_config(project_path: &Path) -> Option<PathBuf> {
+        let project = project_path.canonicalize().ok()?;
+        let root = project.parent()?;
+        // Compatibility with m1-workspace v0.14.1. Use find_config_file
+        // once mixed-case calibration and project boundaries are released.
+        for dir in root.ancestors() {
+            let mut candidates = Vec::new();
+            for entry in std::fs::read_dir(dir).ok()? {
+                let entry = entry.ok()?;
+                let name = entry.file_name();
+                let path = entry.path();
+                let marker = name.eq_ignore_ascii_case(m1_workspace::PROJECT_FILE);
+                let config = path
+                    .extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case(m1_workspace::CONFIG_EXT));
+                if !(config || marker) || !entry.file_type().ok()?.is_file() {
+                    continue;
+                }
+                if marker && dir != root {
+                    return None;
+                }
+                if config {
+                    candidates.push((
+                        name != "parameters.m1cfg",
+                        !name.eq_ignore_ascii_case("parameters.m1cfg"),
+                        path,
+                    ));
+                }
+            }
+            if let Some((_, _, path)) = candidates.into_iter().min() {
+                return Some(path);
+            }
+        }
+        None
+    }
+
     pub fn with_config(mut self, m1cfg_path: &Path) -> Result<Project, LoadError> {
         let xml = m1_workspace::read_motec_xml(m1cfg_path).map_err(LoadError::Io)?;
-        m1cfg::augment(&mut self.table, &xml).map_err(|e| LoadError::Parse(e.to_string()))?;
-        // Record which parameters the cfg declares (qualified to symbol keys) so
-        // `missing_cfg_parameters` can flag project parameters absent from it.
-        let names = m1cfg::parameter_names(&xml).map_err(|e| LoadError::Parse(e.to_string()))?;
-        self.cfg_params = Some(
-            names
-                .iter()
-                .map(|n| m1_workspace::qualify_root(n).into_owned())
-                .collect(),
-        );
+        self.cfg_params =
+            Some(m1cfg::load_calibration(&mut self.table, &xml).map_err(LoadError::Parse)?);
         Ok(self)
+    }
+
+    /// Whether the loaded calibration declares this parameter. Pass the exact
+    /// project symbol path, including its namespace.
+    pub fn has_calibration_entry(&self, path: &str) -> bool {
+        self.cfg_params
+            .as_ref()
+            .is_some_and(|names| names.contains(path))
     }
 
     /// Project-level audit (T041): every `BuiltIn.Parameter` declared in the

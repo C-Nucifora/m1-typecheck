@@ -1,6 +1,7 @@
 //! Parse parameters.m1cfg and augment matching symbols with value type + unit.
 use super::{Symbol, SymbolTable, TableAxis, TableMeta, XmlParseError};
 use crate::types::ValueType;
+use std::collections::HashSet;
 
 /// Map a `.m1cfg` cell primitive type to a [`ValueType`]. `enum` cells are
 /// handled separately in [`augment`] (back-resolved to a specific enum type);
@@ -20,6 +21,72 @@ fn set_static_value(sym: &mut Symbol, value: &str) {
 
 pub fn augment(table: &mut SymbolTable, xml: &str) -> Result<(), XmlParseError> {
     let doc = roxmltree::Document::parse(xml).map_err(XmlParseError::in_context(".m1cfg"))?;
+    apply(table, &doc);
+    Ok(())
+}
+
+/// Resolve a calibration name against the project before importing or
+/// exporting it. An unqualified name must identify at most one symbol.
+pub fn calibration_path(table: &SymbolTable, name: &str) -> Result<String, String> {
+    let rooted = m1_workspace::qualify_root(name);
+    if rooted != name && table.get(name).is_some() && table.get(&rooted).is_some() {
+        return Err(format!(
+            "ambiguous calibration path {name:?} matches both {name:?} and {rooted:?}"
+        ));
+    }
+    Ok(resolve_path(table, name).unwrap_or_else(|| rooted.into_owned()))
+}
+
+/// Load a project's calibration and record coverage using the same symbol
+/// keys as the type model. Resolve every entry before changing the table so
+/// duplicate and ambiguous paths cannot apply conflicting values.
+pub(crate) fn load_calibration(
+    table: &mut SymbolTable,
+    xml: &str,
+) -> Result<HashSet<String>, String> {
+    let doc = roxmltree::Document::parse(xml).map_err(|e| format!("invalid .m1cfg XML: {e}"))?;
+    if !doc.root_element().has_tag_name("Configuration") {
+        return Err("expected a <Configuration> calibration".into());
+    }
+    let mut paths = HashSet::new();
+    let mut parameters = HashSet::new();
+    for node in doc
+        .descendants()
+        .filter(|n| n.has_tag_name("Parameter") || n.has_tag_name("Table"))
+    {
+        let name = node
+            .attribute("Name")
+            .filter(|s| !s.split('.').any(|part| part.trim().is_empty()))
+            .ok_or_else(|| format!("missing or blank Name on <{}>", node.tag_name().name()))?;
+        let path = calibration_path(table, name)?;
+        if !node
+            .parent_element()
+            .is_some_and(|p| p.has_tag_name("Group") || p.has_tag_name("Configuration"))
+        {
+            return Err(format!("unexpected calibration entry {path:?}"));
+        }
+        if !paths.insert(path.clone()) {
+            return Err(format!("duplicate calibration path {path:?}"));
+        }
+        if node.has_tag_name("Parameter") {
+            let mut cells = node.children().filter(|n| n.has_tag_name("Cell"));
+            if cells
+                .next()
+                .is_none_or(|cell| cell.children().any(|c| c.is_element()))
+                || cells.next().is_some()
+            {
+                return Err(format!(
+                    "calibration {path:?} needs exactly one text <Cell>"
+                ));
+            }
+            parameters.insert(path);
+        }
+    }
+    apply(table, &doc);
+    Ok(parameters)
+}
+
+fn apply(table: &mut SymbolTable, doc: &roxmltree::Document<'_>) {
     for param in doc.descendants().filter(|n| n.has_tag_name("Parameter")) {
         let Some(name) = param.attribute("Name") else {
             continue;
@@ -109,7 +176,6 @@ pub fn augment(table: &mut SymbolTable, xml: &str) -> Result<(), XmlParseError> 
             sym.table_meta = Some(meta);
         }
     }
-    Ok(())
 }
 
 /// Parse a `.m1cfg` `<Table>` into its [`TableMeta`] (input-axis shape + output

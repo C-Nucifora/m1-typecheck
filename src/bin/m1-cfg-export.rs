@@ -12,10 +12,9 @@
 //! `.m1prj`, not the cfg, so it is only surfaced by the `json`/`csv` formats.
 use clap::{Parser, ValueEnum};
 use m1_typecheck::Project;
-use m1_typecheck::symbols::{Symbol, SymbolKind};
+use m1_typecheck::symbols::{Symbol, SymbolKind, m1cfg};
 use m1_typecheck::types::ValueType;
-use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::ExitCode;
 
 #[derive(Parser)]
@@ -95,34 +94,43 @@ fn run(cli: &Cli) -> Result<String, String> {
     // Type-enrichment source: explicit --baseline, else an auto-discovered sibling
     // .m1cfg. Enum-valued parameters carry no Type in the .m1prj, so without a cfg
     // their cells stay unresolved.
-    let enrich = cli.baseline.clone().or_else(|| {
-        cli.project
-            .parent()
-            .and_then(m1_workspace::find_config_file)
-    });
+    let enrich = cli
+        .baseline
+        .clone()
+        .or_else(|| Project::discover_config(&cli.project));
     if let Some(cfg) = &enrich {
         project = project.with_config(cfg).map_err(|e| e.to_string())?;
     }
-
-    // For --missing-only, the names already present in the baseline.
-    let baseline_names = match (cli.missing_only, &cli.baseline) {
-        (true, Some(cfg)) => Some(read_param_names(cfg)?),
-        _ => None,
-    };
 
     let mut entries: Vec<ParamEntry> = project
         .symbols()
         .iter()
         .filter(|s| s.kind == SymbolKind::Parameter)
-        .map(entry_for)
-        .filter(|e| {
-            baseline_names
-                .as_ref()
-                .is_none_or(|present| !present.contains(&e.name))
+        .filter(|s| !cli.missing_only || !project.has_calibration_entry(&s.path))
+        .map(|symbol| {
+            let entry = entry_for(symbol);
+            // Full inventories and every XML export need names that can
+            // resolve back to the original symbol. A missing-only JSON or
+            // CSV report can still identify a single absent vendor path.
+            if (!cli.missing_only || matches!(cli.format, Format::Cfg))
+                && m1cfg::calibration_path(project.symbols(), &entry.name)? != symbol.path
+            {
+                return Err(format!(
+                    "cannot represent {:?} as a calibration name",
+                    symbol.path
+                ));
+            }
+            Ok(entry)
         })
-        .collect();
+        .collect::<Result<_, String>>()?;
     // Stable, diff-friendly ordering.
     entries.sort_by(|a, b| a.name.cmp(&b.name));
+    if let Some(pair) = entries.windows(2).find(|pair| pair[0].name == pair[1].name) {
+        return Err(format!(
+            "ambiguous calibration path {:?} in export",
+            pair[0].name
+        ));
+    }
 
     Ok(match cli.format {
         Format::Cfg => to_cfg(&entries),
@@ -179,20 +187,6 @@ fn cfg_type_from_value(vt: ValueType) -> Option<&'static str> {
         ValueType::Enum(_) => Some("enum"),
         ValueType::String | ValueType::Unknown => None,
     }
-}
-
-/// Parameter names declared in an existing `.m1cfg` (as written there — unprefixed).
-fn read_param_names(cfg: &Path) -> Result<BTreeSet<String>, String> {
-    let xml =
-        m1_workspace::read_motec_xml(cfg).map_err(|e| format!("reading {}: {e}", cfg.display()))?;
-    let doc = roxmltree::Document::parse(&xml)
-        .map_err(|e| format!("invalid .m1cfg XML in {}: {e}", cfg.display()))?;
-    Ok(doc
-        .descendants()
-        .filter(|n| n.has_tag_name("Parameter"))
-        .filter_map(|n| n.attribute("Name"))
-        .map(str::to_string)
-        .collect())
 }
 
 fn to_cfg(entries: &[ParamEntry]) -> String {
