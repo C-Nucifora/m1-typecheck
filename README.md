@@ -52,9 +52,11 @@ With positional files, the checker reports file diagnostics for those scripts
 and runs project audits over every script in their project. Use
 `--whole-project` without file arguments to check every script in the
 nearest project, or pass `--project PATH` alone to choose a project. The
-`M1_PROJECT` environment variable works like `--project`. Loose scripts
-still support projectless checks. Run separate invocations for scripts owned
-by different projects. A mixed batch exits with status 2.
+`M1_PROJECT` environment variable works like `--project`. You can pass a
+standalone script with `--project` to check it against the selected model.
+Only the project's own scripts contribute to inference, audits and coverage.
+Standalone scripts also support projectless checks. Run separate invocations
+for scripts owned by different projects. A mixed batch exits with status 2.
 
 Discovery ignores ASCII case in project markers and file extensions.
 It skips symlinks, `.git` and directories containing another `Project.m1prj`.

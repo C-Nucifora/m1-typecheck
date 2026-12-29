@@ -681,18 +681,19 @@ fn main() {
 
     // Positional inputs narrow only the per-file checks. The cross-script
     // passes always need the entire selected project.
-    let requested = if args.files.is_empty() && project_path.is_some() {
-        &files.scripts
+    let owned = project.as_ref().map(|_| files.scripts.as_slice());
+    let requested = if args.files.is_empty() {
+        owned.unwrap_or_default()
     } else {
         &args.files
     };
-    let scripts = discovery::Scripts::load(&files.scripts, requested);
+    let scripts = discovery::Scripts::load(owned, requested);
     let query = args.completeness || args.explain.is_some() || args.explain_units.is_some();
     if query && scripts.unreadable {
         // Reporting coverage or provenance from a partial graph is misleading.
         process::exit(1);
     }
-    let parsed_scripts = m1_typecheck::parsed::parse_all(&scripts.all);
+    let parsed_scripts = m1_typecheck::parsed::parse_all(scripts.analysis_sources());
 
     // Query modes need the inferred model before they return. Normal checking
     // performs this preparation inside the shared project pipeline below.
@@ -744,9 +745,8 @@ fn main() {
     // One reusable entry point owns the complete pass list and applies the same
     // resolved diagnostics policy to source and project findings.
     let source_inputs: Vec<SourceInput<'_>> = scripts
-        .requested
-        .iter()
-        .map(|(path, index)| SourceInput::at_path(path, &scripts.all[*index].1))
+        .requested()
+        .map(|(path, text)| SourceInput::at_path(path, text))
         .collect();
     let result = m1_typecheck::project_check::check(
         project.as_mut(),

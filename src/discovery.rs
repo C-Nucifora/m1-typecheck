@@ -136,45 +136,66 @@ fn nested_project(entries: &[std::fs::DirEntry]) -> io::Result<bool> {
 
 #[derive(Default)]
 pub struct Scripts {
-    /// Complete input for cross-script analyses.
-    pub all: Vec<(String, String)>,
-    /// Original path and index into `all` for each requested file, in CLI order.
-    pub requested: Vec<(PathBuf, usize)>,
+    // The project walk fills the prefix. Requested standalone files follow it
+    // so they can be checked without changing the project's inferred types.
+    sources: Vec<(String, String)>,
+    analysis_len: usize,
+    requested: Vec<(PathBuf, usize)>,
     pub unreadable: bool,
 }
 
 impl Scripts {
-    /// Read each file once. Use the same text for the global solve and any
-    /// per-file checks, even when the selected paths are relative.
-    pub fn load(project: &[PathBuf], requested: &[PathBuf]) -> Self {
+    /// Read each file once. A project with no scripts still has an empty
+    /// analysis set. Only projectless queries use the positional files instead.
+    pub fn load(project: Option<&[PathBuf]>, requested: &[PathBuf]) -> Self {
         let mut scripts = Scripts::default();
         let mut indices = HashMap::new();
-        let mut read = |path: &Path| match m1_workspace::read_text(path) {
+        for path in project.unwrap_or_default() {
+            indices.insert(path.clone(), scripts.read(path));
+        }
+        let owned = scripts.sources.len();
+        for path in requested {
+            let key = path.canonicalize().unwrap_or_else(|_| path.clone());
+            if let Some(index) = *indices.entry(key).or_insert_with(|| scripts.read(path)) {
+                scripts.requested.push((path.clone(), index));
+            }
+        }
+        scripts.analysis_len = if project.is_some() {
+            owned
+        } else {
+            scripts.sources.len()
+        };
+        scripts
+    }
+
+    pub fn analysis_sources(&self) -> &[(String, String)] {
+        &self.sources[..self.analysis_len]
+    }
+
+    /// Preserve the user's path spelling and CLI order for file diagnostics.
+    pub fn requested(&self) -> impl Iterator<Item = (&Path, &str)> {
+        self.requested
+            .iter()
+            .map(|(path, index)| (path.as_path(), self.sources[*index].1.as_str()))
+    }
+
+    fn read(&mut self, path: &Path) -> Option<usize> {
+        match m1_workspace::read_text(path) {
             Ok(text) => {
                 let name = path
                     .file_name()
                     .unwrap_or_default()
                     .to_string_lossy()
                     .into_owned();
-                let index = scripts.all.len();
-                scripts.all.push((name, text));
+                let index = self.sources.len();
+                self.sources.push((name, text));
                 Some(index)
             }
             Err(error) => {
                 eprintln!("m1-typecheck: {}: {error}", path.display());
-                scripts.unreadable = true;
+                self.unreadable = true;
                 None
             }
-        };
-        for path in project {
-            indices.insert(path.clone(), read(path));
         }
-        for path in requested {
-            let key = path.canonicalize().unwrap_or_else(|_| path.clone());
-            if let Some(index) = *indices.entry(key).or_insert_with(|| read(path)) {
-                scripts.requested.push((path.clone(), index));
-            }
-        }
-        scripts
     }
 }

@@ -230,6 +230,74 @@ fn standalone_and_missing_inputs_keep_their_diagnostics() {
 }
 
 #[test]
+fn standalone_input_cannot_replace_an_owned_function_during_inference() {
+    let root = fixture("standalone_namesake");
+    let project = "revision/Project.m1prj";
+    let caller = "revision/scripts/Caller.m1scr";
+    let loose = "Update.m1scr";
+    fs::write(root.join("revision/scripts/Update.m1scr"), "Out = 1.5;\n").unwrap();
+    fs::write(root.join(caller), "Pump.Duty = Pump.Update();\n").unwrap();
+    fs::write(root.join(loose), "Out = 1;\ntrue = 5;\n").unwrap();
+    let archive = root.join("revision/archive");
+    fs::create_dir(&archive).unwrap();
+    fs::write(archive.join("PROJECT.M1PRJ"), PROJECT).unwrap();
+    fs::write(archive.join("Update.m1scr"), "Out = 1;\n").unwrap();
+
+    let check = |paths: &[&str]| {
+        let mut args = vec![
+            "--project",
+            project,
+            "--format",
+            "json",
+            "--select",
+            "T008,T030",
+        ];
+        args.extend_from_slice(paths);
+        json(&run(&root, &args), 1)
+    };
+    let original = check(&[caller]);
+    assert_eq!(original["files"][0]["diagnostics"][0]["code"], "T030");
+    for (files, caller_index) in [([caller, loose], 0), ([loose, caller], 1)] {
+        let report = check(&files);
+        assert_eq!(report["files"][caller_index], original["files"][0]);
+        let external = &report["files"][1 - caller_index];
+        assert_eq!(external["path"], loose);
+        assert_eq!(external["diagnostics"][0]["code"], "T008");
+    }
+}
+
+#[test]
+fn project_queries_exclude_standalone_inputs_even_when_the_project_is_empty() {
+    let root = fixture("standalone_queries");
+    let project = "revision/Project.m1prj";
+    let loose = "Loose.m1scr";
+    fs::write(root.join(loose), "Pump.Duty = 1 / Pump.Gain;\n").unwrap();
+    let count = |args: &[&str]| {
+        let mut options = vec!["--format", "json", "--completeness"];
+        options.extend_from_slice(args);
+        json(&run(&root, &options), 0)["completeness"]["scripts"]["total"].clone()
+    };
+    let selected = ["--project", project, loose];
+    assert_eq!(count(&selected), 1);
+    fs::remove_file(root.join("revision/scripts/Update.m1scr")).unwrap();
+    assert_eq!(count(&selected), 0);
+    assert_eq!(count(&[loose]), 1);
+    let result = run(
+        &root,
+        &[
+            "--project",
+            project,
+            "--format",
+            "json",
+            "--explain",
+            "Pump.Duty",
+            loose,
+        ],
+    );
+    assert_eq!(json(&result, 0)["explain"]["invalid"], false);
+}
+
+#[test]
 fn mixed_case_markers_and_files_keep_their_identity() {
     let root = fixture("mixed_case");
     let revision = root.join("revision");
